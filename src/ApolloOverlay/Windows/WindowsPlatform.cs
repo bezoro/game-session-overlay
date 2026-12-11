@@ -187,7 +187,10 @@ public sealed class WindowsPlatform : IPlatform, IWindowEffects, IWindowIconNoti
                 live.Add(window);
         }
 
-        var candidates = live.Select(window => new SessionTargetCandidate(window)).ToList();
+        var candidates = live.Select(window => new SessionTargetCandidate(window)
+        {
+            CoversDisplay = window.Same(foreground) && CoversDisplay(window.Handle)
+        }).ToList();
         if (foreground is not null && OnDisplay(foreground) && CanSteamMenu(foreground))
             candidates.Add(new(foreground, ResumeOnly: true));
         reportVerified(candidates);
@@ -199,6 +202,20 @@ public sealed class WindowsPlatform : IPlatform, IWindowEffects, IWindowIconNoti
                 candidates[i] = new(live[i], LauncherDescendant: true);
         return candidates;
     }
+
+    // A launcher can exit after starting its game. Only the opening foreground
+    // gets this fallback, and a maximized work area is not a full display.
+    private static bool CoversDisplay(nint window)
+    {
+        var monitor = Native.MonitorFromWindow(window, 0);
+        var info = new Native.MonitorInfo { Size = Marshal.SizeOf<Native.MonitorInfo>(), Device = "" };
+        return monitor != 0 && Native.GetMonitorInfo(monitor, ref info) && GetWindowRect(window, out var bounds)
+            && bounds.Left == info.Monitor.Left && bounds.Top == info.Monitor.Top
+            && bounds.Right == info.Monitor.Right && bounds.Bottom == info.Monitor.Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint window, out Native.Rect bounds);
 
     public bool OnSessionDisplay(WindowRef window, string displayId)
     {

@@ -30,6 +30,19 @@ internal static class SessionTargetTests
                 "An unknown game was promoted without positive evidence");
         });
 
+        test("full-screen foreground wins over another launcher's game only while current", () =>
+        {
+            var unprofiled = Ordinary with { ProcessName = "Endfield", Title = "Endfield" };
+            var active = new SessionTargetCandidate(unprofiled) { CoversDisplay = true };
+            SessionTargetCandidate[] windows = [new(Game, LauncherDescendant: true), active];
+            Require(SessionTracker.ChooseCard(windows, unprofiled, [], NoProfiles)?.Window.Same(unprofiled) == true,
+                "A background game displaced the full-screen opening window");
+            Require(SessionTracker.ChooseCard(windows, Launcher, [unprofiled], NoProfiles)?.Window.Same(Game) == true,
+                "Full-screen history displaced a verified game");
+            Require(SessionTracker.ChooseCard([new(Game, true), new(Launcher) { CoversDisplay = true }], Launcher, [], NoProfiles)?.Window.Same(Game) == true,
+                "Full-screen launcher displaced its game");
+        });
+
         test("session card requires a unique exact profile game match and ranks tier ties", () =>
         {
             var profiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "GAME" };
