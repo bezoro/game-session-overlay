@@ -32,7 +32,11 @@ internal static class SessionTargetTests
 
         test("full-screen foreground wins over another launcher's game only while current", () =>
         {
-            var unprofiled = Ordinary with { ProcessName = "Endfield", Title = "Endfield" };
+            var unprofiled = Ordinary with
+            {
+                ProcessName = "Endfield",
+                Title = "Endfield"
+            };
             var active = new SessionTargetCandidate(unprofiled) { CoversDisplay = true };
             SessionTargetCandidate[] windows = [new(Game, LauncherDescendant: true), active];
             Require(SessionTracker.ChooseCard(windows, unprofiled, [], NoProfiles)?.Window.Same(unprofiled) == true,

@@ -2,7 +2,10 @@ namespace ApolloOverlay;
 
 public readonly record struct SessionTargetCandidate(WindowRef Window, bool LauncherDescendant = false, bool ResumeOnly = false)
 {
-    internal bool CoversDisplay { get; init; }
+    internal bool CoversDisplay
+    {
+        get; init;
+    }
 }
 
 public sealed class SessionTracker

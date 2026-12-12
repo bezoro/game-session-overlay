@@ -31,7 +31,8 @@
         <ResourceDictionary
           Source="Assets/Icons/InputGlyphs.xaml" />
       </ResourceDictionary.MergedDictionaries>
-      <Geometry x:Key="AdministratorShield">M12,1 L21,5 V11 Q21,18 12,23 Q3,18 3,11 V5 Z M12,4 L6,6.6 V11 H12 V20 Q18,16 18,11 H12 Z</Geometry>
+      <Geometry
+        x:Key="AdministratorShield">M12,1 L21,5 V11 Q21,18 12,23 Q3,18 3,11 V5 Z M12,4 L6,6.6 V11 H12 V20 Q18,16 18,11 H12 Z</Geometry>
       <DropShadowEffect
         x:Key="SessionPanelShadow"
         Color="{DynamicResource SessionShadowColor}"
@@ -801,9 +802,16 @@
                 Margin="0,0,8,0"
                 Orientation="Horizontal"
                 VerticalAlignment="Center">
-                <local:VectorIcon x:Name="OverlayShield" Data="{StaticResource AdministratorShield}"
-                  Width="19" Height="19" Margin="0,0,6,0" Fill="{DynamicResource SessionAccentBrush}"
-                  Visibility="Collapsed" ToolTip="Overlay running as administrator" AutomationProperties.Name="Overlay running as administrator" />
+                <local:VectorIcon
+                  x:Name="OverlayShield"
+                  Data="{StaticResource AdministratorShield}"
+                  Width="19"
+                  Height="19"
+                  Margin="0,0,6,0"
+                  Fill="{DynamicResource SessionAccentBrush}"
+                  Visibility="Collapsed"
+                  ToolTip="Overlay running as administrator"
+                  AutomationProperties.Name="Overlay running as administrator" />
                 <Border
                   x:Name="HeaderIdentityBadge"
                   Background="{DynamicResource ControlFillColorDefaultBrush}"
@@ -1056,19 +1064,26 @@
                         FontWeight="SemiBold"
                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                       <DockPanel>
-                      <local:VectorIcon x:Name="GameShield" Data="{StaticResource AdministratorShield}"
-                        Width="21" Height="21" Margin="0,0,7,4" Fill="{DynamicResource SessionAccentBrush}"
-                        Visibility="Collapsed" ToolTip="App running as administrator" AutomationProperties.Name="App running as administrator" />
-                      <TextBlock
-                        x:Name="TargetLabel"
-                        Text="No window selected"
-                        FontFamily="{DynamicResource SessionFont.Display}"
-                        FontSize="{DynamicResource SessionType.Title}"
-                        TextWrapping="Wrap"
-                        MaxHeight="68"
-                        FontWeight="SemiBold"
-                        Margin="0,0,0,4"
-                        TextTrimming="CharacterEllipsis" />
+                        <local:VectorIcon
+                          x:Name="GameShield"
+                          Data="{StaticResource AdministratorShield}"
+                          Width="21"
+                          Height="21"
+                          Margin="0,0,7,4"
+                          Fill="{DynamicResource SessionAccentBrush}"
+                          Visibility="Collapsed"
+                          ToolTip="App running as administrator"
+                          AutomationProperties.Name="App running as administrator" />
+                        <TextBlock
+                          x:Name="TargetLabel"
+                          Text="No window selected"
+                          FontFamily="{DynamicResource SessionFont.Display}"
+                          FontSize="{DynamicResource SessionType.Title}"
+                          TextWrapping="Wrap"
+                          MaxHeight="68"
+                          FontWeight="SemiBold"
+                          Margin="0,0,0,4"
+                          TextTrimming="CharacterEllipsis" />
                       </DockPanel>
                       <WrapPanel>
                         <TextBlock

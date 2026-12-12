@@ -1,10 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.IO.Pipes;
-using System.IO;
 using ApolloOverlay.Automation;
 using Microsoft.CSharp.RuntimeBinder;
 

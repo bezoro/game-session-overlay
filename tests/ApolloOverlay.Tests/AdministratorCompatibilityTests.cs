@@ -23,12 +23,20 @@ internal static class AdministratorCompatibilityTests
         test("standard restart rejects elevated children, switched identities, invalid arguments and cancellation", () =>
         {
             var parent = new AutomationPipeSecurity.Peer("user", "logon", 1, 2, 100, true);
-            var child = parent with { Elevated = false, Pid = 3, Started = 110 };
+            var child = parent with
+            {
+                Elevated = false,
+                Pid = 3,
+                Started = 110
+            };
             Require(StandardRestart.ValidPair(parent, child, child), "Standard child was refused");
             foreach (var other in new[] { child with { Elevated = true }, child with { Pid = 2 }, child with { Started = 111 },
                 child with { User = "other" }, child with { Session = 2 }, child with { Logon = "other" } })
                 Require(!StandardRestart.ValidPair(parent, child, other), "Mismatched standard child was trusted");
-            Require(!StandardRestart.ValidPair(parent with { Elevated = false }, child, child), "Non-elevated parent was accepted");
+            Require(!StandardRestart.ValidPair(parent with
+            {
+                Elevated = false
+            }, child, child), "Non-elevated parent was accepted");
             string[] invalid = [StandardRestart.HostArgument, "malformed"];
             Require(StandardRestart.Bootstrap(ref invalid) == 2, "Malformed standard restart reached startup");
             Require(StandardRestart.RequestAsync(new CancellationToken(true)).GetAwaiter().GetResult().Kind == ResultKind.Cancelled,

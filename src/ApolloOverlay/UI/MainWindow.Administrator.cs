@@ -1,13 +1,16 @@
-using ApolloOverlay.Automation;
 using System.Diagnostics;
 using System.Windows;
+using ApolloOverlay.Automation;
 
 namespace ApolloOverlay;
 
 public partial class MainWindow
 {
     private readonly bool administratorMode = AutomationPipeSecurity.Elevated();
-    internal bool StandardModeRowFixture { private get; set; }
+    internal bool StandardModeRowFixture
+    {
+        private get; set;
+    }
     private bool ShowStandardMode => diagnostic ? StandardModeRowFixture : administratorMode && !Controller.Platform.IsPreview;
     private readonly HashSet<(int Pid, long Started)> elevatedApps = [];
     private readonly CancellationTokenSource endMonitoring = new();
