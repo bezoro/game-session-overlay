@@ -1,6 +1,12 @@
 namespace ApolloOverlay;
 
-public readonly record struct SessionTargetCandidate(WindowRef Window, bool LauncherDescendant = false, bool ResumeOnly = false);
+public readonly record struct SessionTargetCandidate(WindowRef Window, bool LauncherDescendant = false, bool ResumeOnly = false)
+{
+    internal bool CoversDisplay
+    {
+        get; init;
+    }
+}
 
 public sealed class SessionTracker
 {
@@ -130,7 +136,9 @@ public sealed class SessionTracker
         var uniqueProfiles = candidates.Where(c => PossibleGame(c.Window) && profileKeys.Contains(c.Window.ProcessName))
             .GroupBy(c => c.Window.ProcessName, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var games = candidates.Where(c => PossibleGame(c.Window) && (c.LauncherDescendant || uniqueProfiles.Contains(c.Window.ProcessName)));
+        var games = candidates.Where(c => PossibleGame(c.Window) && (c.LauncherDescendant
+            || uniqueProfiles.Contains(c.Window.ProcessName)
+            || (c.CoversDisplay && c.Window.Same(foreground))));
         return Prefer(games, foreground, history) ?? ChooseLauncher(candidates, foreground, history);
     }
 

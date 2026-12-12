@@ -35,7 +35,7 @@ public partial class MainWindow : Window
         if (!renderOnly)
         {
             ShowActivated = false;
-            FocusAcquisitionRequest = (window, foreground, token) => activation.RequestAsync(window, foreground, token);
+            nativeActivation = activation;
         }
         appliedSettings = Controller.Settings;
         input = new(Controller.Settings);

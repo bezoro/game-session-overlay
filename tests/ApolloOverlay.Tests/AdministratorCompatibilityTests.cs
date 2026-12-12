@@ -6,6 +6,42 @@ internal static class AdministratorCompatibilityTests
 {
     internal static void Run(Action<string, Action> test)
     {
+        test("only a fresh Guide refusal with elevation evidence can offer UAC", () =>
+        {
+            var higher = new ForegroundPrivilege("", "", Higher: true);
+            var inaccessible = new ForegroundPrivilege("", "", Inaccessible: true);
+            Require(higher.ShouldOfferRestart(true, true, false), "Confirmed elevated game was ignored");
+            Require(inaccessible.ShouldOfferRestart(true, true, true), "Protected game with queue access denied was ignored");
+            Require(!inaccessible.ShouldOfferRestart(true, true, false), "Missing identity alone requested elevation");
+            Require(!new ForegroundPrivilege("", "").ShouldOfferRestart(true, true, true), "Known standard peer requested elevation");
+            foreach (var refusal in new[] { higher, inaccessible })
+            {
+                Require(!refusal.ShouldOfferRestart(false, true, true), "Background or automatic activation requested elevation");
+                Require(!refusal.ShouldOfferRestart(true, false, true), "A different window received the elevation prompt");
+            }
+        });
+        test("standard restart rejects elevated children, switched identities, invalid arguments and cancellation", () =>
+        {
+            var parent = new AutomationPipeSecurity.Peer("user", "logon", 1, 2, 100, true);
+            var child = parent with
+            {
+                Elevated = false,
+                Pid = 3,
+                Started = 110
+            };
+            Require(StandardRestart.ValidPair(parent, child, child), "Standard child was refused");
+            foreach (var other in new[] { child with { Elevated = true }, child with { Pid = 2 }, child with { Started = 111 },
+                child with { User = "other" }, child with { Session = 2 }, child with { Logon = "other" } })
+                Require(!StandardRestart.ValidPair(parent, child, other), "Mismatched standard child was trusted");
+            Require(!StandardRestart.ValidPair(parent with
+            {
+                Elevated = false
+            }, child, child), "Non-elevated parent was accepted");
+            string[] invalid = [StandardRestart.HostArgument, "malformed"];
+            Require(StandardRestart.Bootstrap(ref invalid) == 2, "Malformed standard restart reached startup");
+            Require(StandardRestart.RequestAsync(new CancellationToken(true)).GetAwaiter().GetResult().Kind == ResultKind.Cancelled,
+                "A cancelled restart reached the launcher");
+        });
         test("administrator restart binds the handoff to the same user, logon, session and process lifetime", () =>
         {
             var current = new AutomationPipeSecurity.Peer("S-1-5-21-100", "S-1-5-5-100-200", 1, 40, 1000);

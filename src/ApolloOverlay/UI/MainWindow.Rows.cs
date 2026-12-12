@@ -165,6 +165,8 @@ public partial class MainWindow
         SessionCardButton.Visibility = view.Current.Route == OverlayRoute.Hub ? Visibility.Visible : Visibility.Collapsed;
         var target = Controller.Session.CardTarget;
         var valid = Controller.CardTargetAvailable(target);
+        OverlayShield.Visibility = ShowStandardMode ? Visibility.Visible : Visibility.Collapsed;
+        _ = UpdateGameShield(valid ? target : null);
         _ = UpdateSessionArtwork();
         AutomationProperties.SetName(HeaderIdentity, "Game Session Overlay version " + HeaderIdentity.Text.TrimStart('v'));
         SessionKicker.Visibility = Visibility.Collapsed;

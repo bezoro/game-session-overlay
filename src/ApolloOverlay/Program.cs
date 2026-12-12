@@ -29,6 +29,8 @@ public static class Program
             VelopackInstallation.ConfigureDataRootForTests(proofRoot);
         // Official installer/update hooks must run before WPF, singleton or strict argument parsing.
         VelopackInstallation.Initialize(args, RemoveInstalledIntegration, EnsureInstalledIntegration, EnsureInstalledIntegration);
+        if (StandardRestart.Bootstrap(ref args) is { } standardCode)
+            return standardCode;
         if (AdministratorRestart.Bootstrap(ref args) is { } restartCode)
             return restartCode;
         if (StartupRepairCommand.Execute(args) is { } repairCode)

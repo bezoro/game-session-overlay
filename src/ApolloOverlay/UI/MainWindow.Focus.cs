@@ -30,6 +30,7 @@ public partial class MainWindow
         private get; set;
     }
 
+    private readonly IsolatedWindowActivation? nativeActivation;
     private CancellationTokenSource? activationCancellation;
     internal Func<Task>? RefreshFocusFixture
     {
@@ -68,10 +69,12 @@ public partial class MainWindow
         else if (IsVisible)
             HidePanel(true, trustedDismiss);
         else if (!TransitionPending)
-            OpenPanel();
+            OpenPanel(fromGuide: trustedDismiss);
     }
 
-    internal void OpenPanel()
+    internal void OpenPanel() => OpenPanel(fromGuide: false);
+
+    private void OpenPanel(bool fromGuide)
     {
         if (!diagnostic && !Controller.Platform.IsPreview)
             ShowUpdateRecoveryNotice();
@@ -98,10 +101,10 @@ public partial class MainWindow
             return;
         }
 
-        OpeningTask = OpenPanelCore();
+        OpeningTask = OpenPanelCore(fromGuide);
     }
 
-    private async Task OpenPanelCore()
+    private async Task OpenPanelCore(bool fromGuide = false)
     {
         using var command = BeginCommand("overlay-open");
         var foreground = FocusForeground();
@@ -155,13 +158,15 @@ public partial class MainWindow
         TraceFocus("rows-start", ResultKind.Requested);
         RefreshRows();
         TraceFocus("rows-ready", ResultKind.Completed);
-        var acquired = await AcquireFocus(cycle, foreground, command);
+        var acquired = await AcquireFocus(cycle, foreground, command, fromGuide && !wasVisible);
         // Refusal is recorded before hiding revokes this cycle. Remaining false
         // results represent a cancelled or replaced opening.
         command?.Complete(acquired ? ResultKind.Completed : ResultKind.Cancelled,
             acquired ? "foreground-confirmed" : "opening-cancelled");
         if (!acquired)
             return;
+        if (captureActivation)
+            _ = WatchElevatedApp(Controller.ReturnTarget);
         try
         {
             await (RefreshFocusFixture?.Invoke() ?? Controller.Refresh());
@@ -278,7 +283,7 @@ public partial class MainWindow
         return context.AllowsNavigation;
     }
 
-    private async Task<bool> AcquireFocus(long cycle, nint foreground, CommandLogOperation? command = null)
+    private async Task<bool> AcquireFocus(long cycle, nint foreground, CommandLogOperation? command = null, bool guideOpening = false)
     {
         if (!CurrentCycle(cycle) || ownedDialog)
             return false;
@@ -294,10 +299,14 @@ public partial class MainWindow
             var window = new WindowInteropHelper(this).Handle;
             var activated = false;
             var requested = false;
-            if (FocusAcquisitionRequest is { } isolated)
+            var accessDenied = false;
+            var openingThread = Native.GetWindowThreadProcessId(foreground, out var openingPid);
+            if (FocusAcquisitionRequest is not null || nativeActivation is not null)
             {
                 TraceFocus("isolated-request", ResultKind.Requested);
-                requested = OwnForeground || await isolated(window, foreground, activation.Token);
+                requested = OwnForeground || (FocusAcquisitionRequest is { } isolated
+                    ? await isolated(window, foreground, activation.Token)
+                    : await nativeActivation!.RequestAsync(window, foreground, activation.Token, onAccessDenied: () => accessDenied = true));
             }
             else
             {
@@ -311,7 +320,7 @@ public partial class MainWindow
                 await Task.Delay(50, activation.Token);
             if (!CurrentCycle(cycle) || ownedDialog || activation.IsCancellationRequested)
                 return false;
-            if (FocusAcquisitionRequest is null && !OwnForeground && FocusForeground() == foreground && FocusFallbackRequest is { } fallback)
+            if (FocusAcquisitionRequest is null && nativeActivation is null && !OwnForeground && FocusForeground() == foreground && FocusFallbackRequest is { } fallback)
             {
                 requested = await fallback(new WindowInteropHelper(this).Handle, foreground, activation.Token);
                 if (!CurrentCycle(cycle) || ownedDialog || activation.IsCancellationRequested)
@@ -351,7 +360,13 @@ public partial class MainWindow
                     // An unusable panel must not cover a game while its input still
                     // belongs to that game. A later explicit opening gets a fresh attempt.
                     HideNow(false, immediate: true);
-                    tray?.NotifyResult(refusal.Message);
+                    var sameWindow = foreground != 0 && openingThread != 0 && FocusForeground() == foreground
+                        && Native.GetWindowThreadProcessId(foreground, out var pid) == openingThread && pid == openingPid;
+                    if (refusal.ShouldOfferRestart(guideOpening, sameWindow, accessDenied) && !diagnostic && !Controller.Platform.IsPreview
+                        && !administratorMode)
+                        BeginAdministratorRestart(fromTray: true);
+                    else
+                        tray?.NotifyResult(refusal.Message);
                     return false;
                 }
 

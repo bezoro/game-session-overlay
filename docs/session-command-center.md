@@ -4,6 +4,8 @@ Game Session Overlay is a native WPF side panel for controller, keyboard and mou
 
 ## Primary flow
 
+An eligible foreground window that fills the display takes priority over a game running in the background, even if the foreground game's launcher has exited. This applies only to the opening window, never to a previous full-screen window.
+
 The Session page starts at the game card. With the card selected, **A** returns to the window, **Y** opens Steam Overlay when available, and **X** opens options for that window. The options include per-app audio, minimize, maximize or restore, details, and a separate close confirmation. Press Down from the card to reach Quick access, or Open apps when every shortcut is hidden. Apps and Audio remain the other primary tabs. The header gear opens System.
 
 The default Quick access order is Steam Big Picture, Playnite, Task View and Game Bar. The panel keeps your saved order for available shortcuts, including an empty list. The Session page includes **Output** for Windows volume.

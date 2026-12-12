@@ -182,6 +182,8 @@ public partial class MainWindow
         if (exiting)
             return;
         LogCommandResult("application-shutdown", ResultKind.Requested, "cleanup-started");
+        endMonitoring.Cancel();
+        endMonitoring.Dispose();
         DisposeBatteryNotifications();
         DisposeSessionFeatures();
         DisposeUpdates();
@@ -254,8 +256,8 @@ public partial class MainWindow
                 {
                     SetInputMethod("mouse");
                     OpenPanel();
-                }, ExitFromTray, restartAdministrator: Controller.Platform.IsPreview || ApolloOverlay.Automation.AutomationPipeSecurity.Elevated() ? null : RestartAdministratorFromTray,
-                copyDiagnostics: Controller.Platform.IsPreview ? null : () => RequestDiagnosticsCopy(fromTray: true));
+                }, ExitFromTray, restartAdministrator: Controller.Platform.IsPreview ? null : RestartAdministratorFromTray,
+                copyDiagnostics: Controller.Platform.IsPreview ? null : () => RequestDiagnosticsCopy(fromTray: true), administratorMode: administratorMode);
             }
         };
         Closing += OnClosing;

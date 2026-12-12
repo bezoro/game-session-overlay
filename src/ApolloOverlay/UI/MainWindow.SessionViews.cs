@@ -108,6 +108,7 @@ public partial class MainWindow
         }
 
         AddRow("apps", "Open apps", windowSummary, () => Page(1));
+        AddStandardMode();
         BuildSessionDashboard();
 
         var previous = Controller.Recent.Previous(Controller.Platform.Valid);
