@@ -163,7 +163,8 @@ public partial class MainWindow
         try
         {
             result = administratorMode
-                ? await StandardRestart.RequestAsync(request.Token)
+                ? await StandardRestart.RequestAsync(request.Token, reason =>
+                    Controller.Diagnostics.Commands.Record(commandId, ResultKind.Failed, "system", reason))
                 : await AdministratorRestart.RequestAsync(request.Token);
             command?.Complete(result.Kind, commandId + "-result");
         }

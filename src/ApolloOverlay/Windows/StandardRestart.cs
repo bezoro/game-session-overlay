@@ -1,27 +1,28 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
+using System.IO.Pipes;
+using System.IO;
 using ApolloOverlay.Automation;
-using Microsoft.Win32.SafeHandles;
+using Microsoft.CSharp.RuntimeBinder;
 
 namespace ApolloOverlay;
 
-/// <summary>Return this executable to the current user's linked standard token, without changing startup.</summary>
+/// <summary>Return this executable to the desktop user's standard session, without changing startup.</summary>
 internal static class StandardRestart
 {
     internal const string HostArgument = "--standard-restart";
-    private const string Prefix = @"Local\Bezoro.GameSessionOverlay.Standard.";
+    private const string Prefix = "Bezoro.GameSessionOverlay.Standard.";
     private const int TimeoutMs = 15000;
 
-    internal static Task<ActionResult> RequestAsync(CancellationToken cancellation) =>
-        Task.Run(() => Request(cancellation), CancellationToken.None);
+    internal static Task<ActionResult> RequestAsync(CancellationToken cancellation, Action<string>? diagnostic = null) =>
+        Task.Run(() => Request(cancellation, diagnostic), CancellationToken.None);
 
-    private static ActionResult Request(CancellationToken cancellation)
+    private static ActionResult Request(CancellationToken cancellation, Action<string>? diagnostic)
     {
+        var stage = "identity";
         try
         {
             cancellation.ThrowIfCancellationRequested();
@@ -29,37 +30,34 @@ internal static class StandardRestart
             if (!parent.Elevated || !AdministratorRestart.OwnExecutable(out var image))
                 return new(ResultKind.Unavailable, "Standard mode is already active or the application is unavailable.");
             var request = new AdministratorRestart.Request(parent, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
-            using var child = Start(image, request, cancellation);
-            var expected = AutomationPipeSecurity.ReadPeer(child.Id);
-            var deadline = Environment.TickCount64 + TimeoutMs;
-            // The standard child owns the event so it never needs write access to
-            // an elevated object. Its presence signals that it verified the parent.
-            while (!child.HasExited && Environment.TickCount64 < deadline)
+            using var server = AutomationPipeSecurity.CreateOneShot(Prefix + request.Nonce);
+            stage = "desktop";
+            StartFromDesktop(image, request, cancellation);
+            stage = "child";
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            timeout.CancelAfter(TimeoutMs);
+            server.WaitForConnectionAsync(timeout.Token).GetAwaiter().GetResult();
+            var pid = AutomationPipeSecurity.ClientProcessId(server);
+            var expected = AutomationPipeSecurity.ReadPeer(pid);
+            using var child = Process.GetProcessById(pid);
+            var actual = AutomationPipeSecurity.ReadPeer(pid);
+            if (ValidPair(parent, expected, actual) && !child.HasExited
+                && AdministratorRestart.SameExecutable(AdministratorRestart.ProcessImage(pid), image)
+                && AutomationPipeSecurity.IsClientProcess(server, pid))
             {
-                cancellation.ThrowIfCancellationRequested();
-                if (EventWaitHandle.TryOpenExisting(Prefix + request.Nonce, out var accept))
-                {
-                    using (accept)
-                    {
-                        var actual = AutomationPipeSecurity.ReadPeer(child.Id);
-                        if (!ValidPair(parent, expected, actual) || child.HasExited
-                            || !AdministratorRestart.SameExecutable(AdministratorRestart.ProcessImage(child.Id), image))
-                            break;
-                        cancellation.ThrowIfCancellationRequested();
-                        if (accept.Set())
-                            return new(ResultKind.Completed, "Standard mode is ready.");
-                        break;
-                    }
-                }
-                cancellation.WaitHandle.WaitOne(50);
+                timeout.Token.ThrowIfCancellationRequested();
+                server.WriteAsync(new byte[] { 1 }, timeout.Token).AsTask().GetAwaiter().GetResult();
+                return new(ResultKind.Completed, "Standard mode is ready.");
             }
+            diagnostic?.Invoke("handoff-unconfirmed");
         }
         catch (OperationCanceledException)
         {
             return new(ResultKind.Cancelled, "Restart cancelled. Administrator mode is still active.");
         }
-        catch (Exception error) when (AdministratorRestart.RestartError(error))
+        catch (Exception error) when (AdministratorRestart.RestartError(error) || error is COMException or RuntimeBinderException or TimeoutException)
         {
+            diagnostic?.Invoke($"{stage}-{error.GetType().Name}-{(error is Win32Exception native ? native.NativeErrorCode : error.HResult)}");
             return new(ResultKind.Failed, "Could not start standard mode. Administrator mode is still active.");
         }
         return new(ResultKind.Failed, "Windows did not verify standard mode. Administrator mode is still active.");
@@ -86,59 +84,56 @@ internal static class StandardRestart
             using var process = Process.GetProcessById(parent.Pid);
             if (process.StartTime.ToUniversalTime().Ticks != parent.Started || process.HasExited)
                 return 2;
-            using var accepted = new EventWaitHandle(false, EventResetMode.ManualReset, Prefix + request.Nonce, out var created);
-            if (!created || !accepted.WaitOne(TimeoutMs) || !process.WaitForExit(TimeoutMs))
+            using var pipe = new NamedPipeClientStream(".", Prefix + request.Nonce, PipeDirection.InOut,
+                PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+            using var timeout = new CancellationTokenSource(TimeoutMs);
+            pipe.Connect(TimeoutMs);
+            var reply = new byte[1];
+            if (!AutomationPipeSecurity.IsServerProcess(pipe, parent.Pid)
+                || pipe.ReadAsync(reply, timeout.Token).AsTask().GetAwaiter().GetResult() != 1
+                || reply[0] != 1 || !process.WaitForExit(TimeoutMs))
                 return 2;
-            args = ["--show"];
+            // The foreground game may still be elevated. Return control without
+            // immediately retrying the focus request that required elevation.
+            args = ["--hidden"];
             return null;
         }
-        catch (Exception error) when (AdministratorRestart.RestartError(error))
+        catch (Exception error) when (AdministratorRestart.RestartError(error) || error is OperationCanceledException or TimeoutException)
         {
             return 2;
         }
     }
 
-    private static Process Start(string image, AdministratorRestart.Request request, CancellationToken cancellation)
+    // Ask the desktop's Explorer instance to launch its own standard user process.
+    // ShellExecute supplies no process handle. The one-shot pipe identifies the child.
+    private static void StartFromDesktop(string image, AdministratorRestart.Request request, CancellationToken cancellation)
     {
-        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-        const int tokenLinkedToken = 19;
-        if (!GetTokenInformation(identity.AccessToken, tokenLinkedToken, out var linked, IntPtr.Size, out _))
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
-        using var token = new SafeAccessTokenHandle(linked);
-        using var standard = new WindowsIdentity(linked);
-        if (standard.User != identity.User || new WindowsPrincipal(standard).IsInRole(WindowsBuiltInRole.Administrator))
-            throw new InvalidOperationException("Missing standard token for this user.");
-        var command = new StringBuilder($"\"{image}\" {HostArgument} {AdministratorRestart.Encode(request)}");
-        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
-        cancellation.ThrowIfCancellationRequested();
-        if (!CreateProcessWithTokenW(token, 0, image, command, 0, 0, Path.GetDirectoryName(image)!, ref startup, out var info))
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
-        using var process = new SafeProcessHandle(info.Process, ownsHandle: true);
-        using var thread = new SafeWaitHandle(info.Thread, ownsHandle: true);
-        return Process.GetProcessById(info.ProcessId);
+        var objects = new Stack<object>();
+        dynamic Keep(object value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            objects.Push(value);
+            return value;
+        }
+        try
+        {
+            var type = Type.GetTypeFromProgID("Shell.Application") ?? throw new InvalidOperationException();
+            dynamic shell = Keep(Activator.CreateInstance(type)!);
+            dynamic windows = Keep(shell.Windows());
+            object location = 0, root = 0;
+            int handle = 0;
+            const int desktopClass = 8, needDispatch = 1;
+            dynamic desktop = Keep(windows.FindWindowSW(ref location, ref root, desktopClass, out handle, needDispatch));
+            dynamic view = Keep(desktop.Document);
+            dynamic application = Keep(view.Application);
+            cancellation.ThrowIfCancellationRequested();
+            application.ShellExecute(image, HostArgument + " " + AdministratorRestart.Encode(request), Path.GetDirectoryName(image)!, "open", 0);
+        }
+        finally
+        {
+            while (objects.TryPop(out var value))
+                if (Marshal.IsComObject(value))
+                    Marshal.ReleaseComObject(value);
+        }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfo
-    {
-        public int Size;
-        public nint Reserved, Desktop, Title;
-        public int X, Y, Width, Height, Columns, Rows, Fill, Flags;
-        public short Show, ReservedSize;
-        public nint ReservedData, Input, Output, Error;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInfo
-    {
-        public nint Process, Thread;
-        public int ProcessId, ThreadId;
-    }
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, out nint value, int size, out int length);
-
-    [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CreateProcessWithTokenW(SafeAccessTokenHandle token, int logonFlags, string application,
-        StringBuilder command, int flags, nint environment, string directory, ref StartupInfo startup, out ProcessInfo info);
 }

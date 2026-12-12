@@ -29,7 +29,6 @@ public static class Program
             VelopackInstallation.ConfigureDataRootForTests(proofRoot);
         // Official installer/update hooks must run before WPF, singleton or strict argument parsing.
         VelopackInstallation.Initialize(args, RemoveInstalledIntegration, EnsureInstalledIntegration, EnsureInstalledIntegration);
-        var standardRestart = args is [StandardRestart.HostArgument, _];
         if (StandardRestart.Bootstrap(ref args) is { } standardCode)
             return standardCode;
         if (AdministratorRestart.Bootstrap(ref args) is { } restartCode)
@@ -96,7 +95,7 @@ public static class Program
 
         // An explicitly approved task is reusable without asking for UAC on each shell launch.
         // Its fixed action starts hidden; only this explicit launch asks it to open the panel.
-        if (!standardRestart && !startup && !preview && bridge is null && proofRoot is null && VelopackInstallation.IsInstalled
+        if (!startup && !preview && bridge is null && proofRoot is null && VelopackInstallation.IsInstalled
             && ScheduledStartup.TryRunElevated(VelopackInstallation.StartupExecutable))
         {
             if (SingleInstanceActivation.TryOpenExisting(timeoutMs: 10000))

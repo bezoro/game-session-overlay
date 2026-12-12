@@ -106,6 +106,10 @@ public static class AutomationPipeSecurity
     }
 
     public static bool Alive(PipeStream stream) => stream.IsConnected && PeekNamedPipe(stream.SafePipeHandle, 0, 0, 0, 0, 0);
+    internal static int ClientProcessId(NamedPipeServerStream pipe) =>
+        GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) && pid is > 0 and <= int.MaxValue
+            ? (int)pid : throw new UnauthorizedAccessException("Client process unavailable.");
+
     internal static bool IsClientProcess(NamedPipeServerStream pipe, int expectedPid) =>
         GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) && pid == expectedPid;
 
