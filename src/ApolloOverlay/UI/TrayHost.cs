@@ -17,7 +17,7 @@ internal sealed class TrayHost : IDisposable
         get;
     }
 
-    internal TrayHost(Dispatcher dispatcher, Action open, Action exit, bool visible = true, Action? restartAdministrator = null, Action? copyDiagnostics = null)
+    internal TrayHost(Dispatcher dispatcher, Action open, Action exit, bool visible = true, Action? restartAdministrator = null, Action? copyDiagnostics = null, bool administratorMode = false)
     {
         this.dispatcher = dispatcher;
         this.open = open;
@@ -29,7 +29,7 @@ internal sealed class TrayHost : IDisposable
         if (copyDiagnostics is not null)
             Menu.Items.Add("Copy diagnostics", null, (_, _) => Dispatch(copyDiagnostics));
         if (restartAdministrator is not null)
-            Menu.Items.Add("Restart as administrator…", null, (_, _) => Dispatch(restartAdministrator));
+            Menu.Items.Add(administratorMode ? "Return to standard mode" : "Restart as administrator…", null, (_, _) => Dispatch(restartAdministrator));
         Menu.Items.Add("Quit", null, (_, _) => Dispatch(exit));
         icon = new Forms.NotifyIcon
         {

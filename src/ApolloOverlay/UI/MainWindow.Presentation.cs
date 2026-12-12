@@ -308,6 +308,8 @@ public partial class MainWindow
             "controller" => "{A} select · {B} back" + (details ? " · {X} options" : "") + "\n{Dpad} move · {LB}/{RB} tabs" + (Controller.Settings.GuideXInputEnabled && guideBackend?.Active == true ? " · {Guide} hide" : ""),
             _ => "{Enter} select · {Esc} back" + (details ? " · {KeyX} options" : "") + "\n{Arrows}/{Tab} move · {PgUp}/{PgDn} tabs"
         };
+        if (ShowStandardMode && HubCardSelected && !Controller.SettingsDirty && inputMethod == "controller")
+            prompt = "{A} select · {B} back · {LB}/{RB} tabs\n{Dpad} Left · Return to standard mode";
         RenderHint(ModeLabel, prompt);
     }
 

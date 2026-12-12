@@ -24,7 +24,8 @@ internal sealed class IsolatedWindowActivation
         this.trace = trace;
     }
 
-    internal async Task<bool> RequestAsync(nint window, nint foreground, CancellationToken cancellation, int timeoutMs = 900)
+    internal async Task<bool> RequestAsync(nint window, nint foreground, CancellationToken cancellation, int timeoutMs = 900,
+        Action? onAccessDenied = null)
     {
         if (cancellation.IsCancellationRequested || window == 0 || foreground == 0)
         {
@@ -82,6 +83,8 @@ internal sealed class IsolatedWindowActivation
             trace?.Invoke("focus-host/start/pid=" + child.Id, ResultKind.Requested);
             // Deadline cleanup must run even if the WPF dispatcher stops pumping.
             await child.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            if (child.ExitCode == (0x10000 | 5)) // AttachThreadInput: ERROR_ACCESS_DENIED
+                onAccessDenied?.Invoke();
             trace?.Invoke($"focus-host/exit/code={child.ExitCode}/stage={ExitStage(child.ExitCode)}/foreground=0x{Native.GetForegroundWindow():X}", child.ExitCode is 0 or WindowActivation.BrokerConfirmed ? ResultKind.Completed : ResultKind.Failed);
             // The host can finish just before Windows delivers its posted
             // activation. Its exit code is diagnostic, not input ownership.

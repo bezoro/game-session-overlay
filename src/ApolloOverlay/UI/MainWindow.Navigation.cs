@@ -202,6 +202,8 @@ public partial class MainWindow
         {
             var next = (navigation.Id, direction) switch
             {
+                ("session-card", NavDirection.Left) when !Controller.SettingsDirty => "standard-restart",
+                ("standard-restart", NavDirection.Right) => "session-card",
                 ("session-card", NavDirection.Down) => entries.FirstOrDefault(entry => SessionHubSettings.Catalog.Contains(entry.Id))?.Id ?? "apps",
                 ("session-volume", NavDirection.Down) => "windows-volume",
                 ("windows-volume", NavDirection.Up) => "session-volume",

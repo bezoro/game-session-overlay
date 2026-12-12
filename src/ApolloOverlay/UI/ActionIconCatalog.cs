@@ -91,7 +91,7 @@ internal static class ActionIconCatalog
             "mixer-mute" => "speaker",
             "microphone" => "microphone",
             "close" or "close-detail" or "external-close" or "confirm-close" => "close",
-            "exit" or "startup" or "administrator-restart" or "administrator-startup" => "power",
+            "exit" or "startup" or "administrator-restart" or "standard-restart" or "administrator-startup" => "power",
             "playnite" or "configure-playnite" => "playnite",
             "session-profiles" or "profile-new" or "profile-current" => "profile",
             "session-media" => "play",

@@ -92,3 +92,9 @@ The installed `startup-task.ps1` is also available for explicit administrative s
 To uninstall, exit from the tray and use **Windows Settings → Apps → Game Session Overlay → Uninstall**. Remove an elevated startup task if one remains. Settings and logs remain in `%LOCALAPPDATA%\Bezoro\GameSessionOverlay` until you delete them.
 
 Known limits are documented in the [physical validation checklist](docs/pilot-checklist.md) and [controller focus and isolation](docs/controller-isolation.md). Build and diagnostic information is in the [README](README.md).
+
+## Temporary administrator mode
+
+If Windows refuses focus over an elevated game, a short Guide press can open Windows administrator approval. This also covers protected apps when Windows denies both input attachment and a privilege check. Rejecting the request keeps the standard overlay running. A shield by the version identifies administrator mode. A separate shield on the card means the selected app's elevation was verified.
+
+To leave administrator mode, select the session card, press Left, then A on **Return to standard mode**. The same action is available in System and the tray. Only the overlay restarts. Save or discard drafts first. The switch does not change your Windows startup preference. When the last monitored elevated app exits, a tray reminder offers the shortcut. If Windows cannot verify a standard session, the elevated instance stays open.
