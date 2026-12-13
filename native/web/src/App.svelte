@@ -347,16 +347,19 @@
     async function mic() {
         const m = mixer.microphone;
         if (!m) return;
+        const started = epoch;
         try {
             if (session.demo) m.muted = !m.muted;
-            else
-                mixer.microphone = await desktop.mic(
+            else {
+                const result = await desktop.mic(
                     m.id,
                     !m.muted,
                     session.generation,
                 );
+                if (started === epoch) mixer.microphone = result;
+            }
         } catch (e) {
-            notify(e);
+            if (started === epoch) notify(e);
         }
     }
     async function transport(cmd: Transport) {
@@ -368,13 +371,15 @@
             else media.playing = cmd === "play";
             return;
         }
+        const started = epoch;
         try {
-            media = await desktop.media(session.generation, [
+            const result = await desktop.media(session.generation, [
                 media.source,
                 cmd,
             ]);
+            if (started === epoch) media = result;
         } catch (e) {
-            notify(e);
+            if (started === epoch) notify(e);
         }
     }
     function launch(action: string) {

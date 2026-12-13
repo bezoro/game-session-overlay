@@ -115,6 +115,67 @@ try {
     await pad("ArrowLeft");
     await pad("");
     assert.equal(await level(), fast - 1);
+
+    const live = await browser.newPage();
+    live.setDefaultTimeout(2200);
+    live.on("pageerror", (e) => errors.push(e.message));
+    await live.addInitScript(() => {
+        window.isTauri = true;
+        let generation = 0;
+        const finish = [];
+        window.finishOldCommands = () => {
+            if (finish.length !== 2)
+                throw Error("Expected both pending commands");
+            finish.forEach((resolve) => resolve());
+        };
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow();
+                if (cmd === "session")
+                    return {
+                        generation: ++generation,
+                        windows: [],
+                        foreground: null,
+                        demo: false,
+                    };
+                if (cmd === "mixer")
+                    return {
+                        channels: [],
+                        microphone: { id: "mic", muted: false },
+                    };
+                if (cmd === "microphone" || args?.request) {
+                    await new Promise((resolve) => finish.push(resolve));
+                    if (cmd === "microphone") return { id: "mic", muted: true };
+                    return {
+                        title: "Stale track",
+                        source: "Player",
+                        playing: false,
+                    };
+                }
+                if (cmd === "playback")
+                    return {
+                        title: "New track",
+                        artist: "Artist",
+                        source: "Player",
+                        playing: true,
+                    };
+            },
+        };
+    });
+    await live.goto(server.resolvedUrls.local[0]);
+    await live.getByLabel("Play or pause").click();
+    const mic = live.getByLabel("Microphone", { exact: true });
+    await mic.click();
+    await live.keyboard.press("Escape");
+    await live.evaluate(() => window.nativeShow());
+    await live.evaluate(() => window.finishOldCommands());
+    assert.deepEqual(
+        [
+            await live.locator(".song b").textContent(),
+            await mic.getAttribute("title"),
+        ],
+        ["New track", "Mute microphone"],
+    );
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
