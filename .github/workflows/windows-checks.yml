@@ -12,6 +12,10 @@ on:
         type: choice
         options: [validate, testing]
         default: validate
+      retain_package:
+        description: Keep the installer for download after successful validation
+        type: boolean
+        default: false
       notes:
         description: Preview notes shown in the updater (optional)
         type: string
@@ -208,16 +212,29 @@ jobs:
           name: windows-test-reports
           path: ${{ env.CHECKS_DIR }}/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload Windows package
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (steps.identity.outputs.release_required == 'true' || inputs.channel == 'validate') }}
+        if: >-
+          ${{
+            success() &&
+            steps.package.outcome == 'success' &&
+            github.repository_id == '1430327913' &&
+            (
+              (steps.identity.outputs.release_required == 'true' &&
+                ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+                 (github.event_name == 'workflow_dispatch' && inputs.channel == 'testing' &&
+                  startsWith(github.ref, 'refs/heads/')))) ||
+              (github.event_name == 'workflow_dispatch' && inputs.channel == 'validate' &&
+               inputs.retain_package)
+            )
+          }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-package
           path: artifacts/velopack/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.channel == 'validate' && 2 || 7 }}
 
   publish-update:
     name: Publish validated update
