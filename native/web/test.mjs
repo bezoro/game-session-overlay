@@ -124,8 +124,8 @@ try {
         let generation = 0;
         const finish = [];
         window.finishOldCommands = () => {
-            if (finish.length !== 2)
-                throw Error("Expected both pending commands");
+            if (finish.length !== 3)
+                throw Error("Expected three pending commands");
             finish.forEach((resolve) => resolve());
         };
         window.__TAURI_INTERNALS__ = {
@@ -138,12 +138,16 @@ try {
                         foreground: null,
                         demo: false,
                     };
+                if (cmd === "mixer" && window.delayMixer)
+                    await new Promise((r) => (window.finishSnapshot = r));
+                if (cmd === "microphone" && window.delayMixer)
+                    return { id: "mic", muted: true };
                 if (cmd === "mixer")
                     return {
                         channels: [],
                         microphone: { id: "mic", muted: false },
                     };
-                if (cmd === "microphone" || args?.request) {
+                if (cmd === "launch" || cmd === "microphone" || args?.request) {
                     await new Promise((resolve) => finish.push(resolve));
                     if (cmd === "microphone") return { id: "mic", muted: true };
                     return {
@@ -166,6 +170,7 @@ try {
     await live.getByLabel("Play or pause").click();
     const mic = live.getByLabel("Microphone", { exact: true });
     await mic.click();
+    await live.getByRole("button", { name: "Screenshot" }).click();
     await live.keyboard.press("Escape");
     await live.evaluate(() => window.nativeShow());
     await live.evaluate(() => window.finishOldCommands());
@@ -176,6 +181,14 @@ try {
         ],
         ["New track", "Mute microphone"],
     );
+    assert.equal(await live.locator("article.hidden").count(), 0);
+    await live.evaluate(() => (window.delayMixer = true));
+    await live.waitForFunction(() => !!window.finishSnapshot, null, {
+        timeout: 5000,
+    });
+    await mic.click();
+    await live.evaluate(() => window.finishSnapshot());
+    assert.equal(await mic.getAttribute("title"), "Unmute microphone");
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",

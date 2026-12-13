@@ -346,7 +346,10 @@
     }
     async function mic() {
         const m = mixer.microphone;
-        if (!m) return;
+        const key = "mic:" + epoch;
+        if (!m || writing.has(key)) return;
+        writing.add(key);
+        audioRevision++;
         const started = epoch;
         try {
             if (session.demo) m.muted = !m.muted;
@@ -360,6 +363,8 @@
             }
         } catch (e) {
             if (started === epoch) notify(e);
+        } finally {
+            writing.delete(key);
         }
     }
     async function transport(cmd: Transport) {
@@ -387,9 +392,10 @@
             notify(action + " · Demo");
             return;
         }
+        const started = epoch;
         invoke("launch", { action, token: session.generation })
-            .then(() => hide())
-            .catch(notify);
+            .then(() => { if (started === epoch) hide(); })
+            .catch(e => { if (started === epoch) notify(e); });
     }
     let lastMain: HTMLElement | undefined;
     let activeId = $state("");
