@@ -15,6 +15,7 @@ export interface Session {
     demo: boolean;
     windows: Target[];
     foreground: string | null;
+    steam?: boolean;
     elevated: boolean | null;
     controller: string | null;
 }
@@ -37,6 +38,7 @@ export interface Media {
 }
 export type Transport = "play" | "pause" | "next" | "previous";
 export type Operation =
+    | "steam"
     | "bring"
     | "focus"
     | "minimize"

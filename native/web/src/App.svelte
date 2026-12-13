@@ -326,7 +326,7 @@
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
-                if (op === "focus") return;
+                if (op === "focus" || op === "steam") return;
                 notify(
                     op === "bring"
                         ? "Window is on this display"
@@ -493,8 +493,10 @@
             if (c) adjust(c, { muted: !c.muted });
             return;
         }
-        if (key === "y" && tab === 0 && !page && session.demo)
-            notify("Steam Overlay · Demo");
+        if (key === "y" && tab === 0 && !page && game) {
+            if (session.demo) notify("Steam Overlay · Demo");
+            else if (session.steam) act(game, "steam");
+        }
         if (!key.startsWith("Arrow")) return;
         if (tab === 1 && !page && main.contains(focused)) {
             if (key === "ArrowLeft" || key === "ArrowRight") {
@@ -871,7 +873,9 @@
                             class="hero art"
                             onclick={() => act(t, "focus")}
                         >
-                            {#if session.demo}<span class="store">
+                            {#if session.demo || session.steam}<span
+                                    class="store"
+                                >
                                     <Brand name="steam" />
                                 </span>{/if}
                             <strong>
@@ -887,7 +891,7 @@
                             <button onclick={() => go("Window options", t)}>
                                 {@render hint("X")} Window options
                             </button>
-                            {#if session.demo}<button
+                            {#if session.demo || session.steam}<button
                                     onclick={() => input("y")}
                                 >
                                     {@render hint("Y")} Steam Overlay

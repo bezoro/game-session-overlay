@@ -214,6 +214,50 @@ try {
     });
     assert.equal(await live.locator(".song b").textContent(), "Paused track");
     assert.equal(await mic.getAttribute("title"), "Unmute microphone");
+    const steam = await browser.newPage();
+    steam.setDefaultTimeout(2400);
+    steam.on("pageerror", (e) => errors.push(e.message));
+    await steam.addInitScript(() => {
+        window.isTauri = true;
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow(11);
+                if (cmd === "session")
+                    return {
+                        generation: 11,
+                        foreground: "game",
+                        demo: false,
+                        steam: window.detected !== false,
+                        windows: [
+                            {
+                                id: "game",
+                                title: "Example",
+                                pid: 2,
+                                process: "Example.exe",
+                            },
+                        ],
+                    };
+                if (cmd === "mixer") return { channels: [], microphone: null };
+                if (cmd === "act") window.sent = args;
+            },
+        };
+    });
+    await steam.goto(server.resolvedUrls.local[0]);
+    await steam.getByText("Steam Overlay", { exact: false }).first().waitFor();
+    await steam.keyboard.press("y");
+    assert.deepEqual(await steam.evaluate(() => window.sent), {
+        id: "game",
+        op: "steam",
+        token: 11,
+    });
+    await steam.evaluate(() => {
+        window.sent = null;
+        window.detected = false;
+        return window.nativeShow(12);
+    });
+    await steam.keyboard.press("y");
+    assert.equal(await steam.evaluate(() => window.sent), null);
+    assert.equal(await steam.locator(".store").count(), 0);
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",

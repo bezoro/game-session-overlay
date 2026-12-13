@@ -222,6 +222,12 @@ pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
 
 // Never wait on the dispatcher.
 pub fn dismiss(window: WebviewWindow) {
+    dismiss_to(window, None)
+}
+pub fn dismiss_with_steam(window: WebviewWindow, id: Identity, binding: steam::Shortcut) {
+    dismiss_to(window, Some((id, binding)))
+}
+fn dismiss_to(window: WebviewWindow, steam_target: Option<(Identity, steam::Shortcut)>) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -237,6 +243,15 @@ pub fn dismiss(window: WebviewWindow) {
                     log("release timeout");
                 }
                 super::finish_hide(window);
+                if released {
+                    if let Some((id, binding)) = steam_target {
+                        std::thread::spawn(move || {
+                            if let Err(e) = steam::request(id, token, binding) {
+                                log(&e)
+                            }
+                        });
+                    }
+                }
             }
             CLOSING.store(false, Ordering::Release);
         });

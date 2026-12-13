@@ -22,6 +22,7 @@ pub struct Session {
     demo: bool,
     windows: Vec<targets::Target>,
     foreground: Option<String>,
+    steam: bool,
     elevated: Option<bool>,
     controller: Option<String>,
 }
@@ -64,6 +65,7 @@ pub async fn session() -> Result<Session, String> {
             generation,
             demo,
             windows,
+            steam: foreground.is_some() && previous.is_some_and(steam::loaded),
             foreground,
             elevated: targets::own_elevation(),
             controller: battery(),
@@ -110,6 +112,7 @@ pub async fn playback(
 pub enum Operation {
     Focus,
     Bring,
+    Steam,
     Minimize,
     Maximize,
     Restore,
@@ -124,9 +127,10 @@ pub async fn act(
     op: Operation,
     token: u32,
 ) -> Result<(), String> {
-    let focus = matches!(op, Operation::Focus);
+    let shortcut = matches!(op, Operation::Steam);
+    let focus = matches!(op, Operation::Focus | Operation::Steam);
     let owner = handle(&window) as usize;
-    let target = worker(move || {
+    let (target, binding) = worker(move || {
         if focus {
             super::focus::before_switch(token, owner)?;
         }
@@ -134,6 +138,14 @@ pub async fn act(
             .into_iter()
             .find(|w| w.id == id)
             .ok_or("Window no longer available.")?;
+        if shortcut && (*PREV.lock().unwrap() != Some(t.identity) || !steam::loaded(t.identity)) {
+            return Err("Steam overlay is not available for this window.".into());
+        }
+        let binding = if shortcut {
+            Some(steam::shortcut()?)
+        } else {
+            None
+        };
         let h = t.identity.handle() as *mut _;
         if !t.identity.current() || !permitted(token) {
             return Err("Session changed.".into());
@@ -170,7 +182,7 @@ pub async fn act(
                     let state = match op {
                         Operation::Minimize => SW_SHOWMINNOACTIVE,
                         Operation::Maximize => SW_MAXIMIZE,
-                        Operation::Focus if !t.minimized => SW_SHOWNA,
+                        Operation::Focus | Operation::Steam if !t.minimized => SW_SHOWNA,
                         _ => SW_RESTORE,
                     };
                     if ShowWindowAsync(h, state) == 0 {
@@ -179,7 +191,7 @@ pub async fn act(
                 }
             }
         }
-        Ok(t.identity)
+        Ok((t.identity, binding))
     })
     .await?;
     if focus && target.current() && permitted(token) {
@@ -188,7 +200,11 @@ pub async fn act(
             .run_on_main_thread(move || {
                 if permitted(token) && target.current() {
                     *PREV.lock().unwrap() = Some(target);
-                    conceal(window);
+                    if let Some(binding) = binding {
+                        focus::dismiss_with_steam(window, target, binding);
+                    } else {
+                        conceal(window);
+                    }
                 }
             })
             .map_err(|e| e.to_string())?;

@@ -2,6 +2,7 @@
 mod desktop;
 mod display;
 mod focus;
+mod steam;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
