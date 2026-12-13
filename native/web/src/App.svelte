@@ -1,0 +1,1065 @@
+<script lang="ts">
+    import { onMount, tick } from "svelte";
+    import { invoke } from "@tauri-apps/api/core";
+    import {
+        ArrowLeft,
+        ChevronDown,
+        ChevronRight,
+        Gamepad2,
+        MicOff,
+        Mic,
+        Headphones,
+        Camera,
+        Keyboard,
+        Play,
+        Pause,
+        SkipForward,
+        SkipBack,
+        SlidersHorizontal,
+        Ellipsis,
+        Monitor,
+        Scaling,
+        Plus,
+        Trash2,
+        ShieldCheck,
+        ShieldQuestion,
+        Pin,
+        Minus,
+        Maximize,
+        Info,
+        X,
+        Music,
+        Power,
+        Settings,
+        Palette,
+        Check,
+        RefreshCw,
+    } from "@lucide/svelte";
+    import Brand from "./Brand.svelte";
+    import Volume from "./Volume.svelte";
+    import {
+        desktop,
+        native,
+        fixture,
+        type Channel,
+        type Target,
+        type Media,
+        type Mixer,
+        type Session,
+        type Operation,
+        type Transport,
+    } from "./desktop";
+    import { load } from "./profiles";
+    import { move, focusFirst, items } from "./navigation";
+    const tabs = ["Session", "Apps", "System"];
+    const names: Record<string, string> = {
+        A: "Enter",
+        B: "Esc",
+        LB: "PgUp",
+        RB: "PgDn",
+    };
+    let tab = $state(0),
+        page = $state(""),
+        pad = $state(false),
+        pointer = $state(false),
+        picker = $state(false),
+        message = $state(""),
+        clock = $state(""),
+        hidden = $state(false);
+    let session = $state<Session>({
+        generation: 0,
+        demo: false,
+        controller: null,
+        elevated: null,
+        windows: [],
+        foreground: null,
+    });
+    let mixer = $state<Mixer>({ channels: [], microphone: null }),
+        media = $state<Media | null>(null);
+    let profiles = $state(load()),
+        profile = $derived(
+            profiles.profiles.find((x) => x.name === profiles.active)!,
+        );
+    let selected = $state(""),
+        game = $derived(
+            session.windows.find((x) => x.id === session.foreground),
+        ),
+        target = $derived(session.windows.find((x) => x.id === selected));
+    let list = $derived(
+        [...session.windows].sort(
+            (a, b) => Number(b.id === game?.id) - Number(a.id === game?.id),
+        ),
+    );
+    let modal = $state(""),
+        confirm = () => {},
+        popup: HTMLDialogElement,
+        main: HTMLElement;
+    let timer: number,
+        epoch = 0,
+        repeat: number,
+        loading = false;
+    let trail = $state<{ page: string; index: number; scroll: number }[]>([]);
+    function notify(s: unknown) {
+        message = String(s);
+        clearTimeout(timer);
+        timer = window.setTimeout(() => (message = ""), 3200);
+    }
+    function save() {
+        localStorage.setItem("profiles.v1", JSON.stringify(profiles));
+        if (native)
+            invoke("set_side", { right: profile.side === "Right" }).catch(
+                notify,
+            );
+    }
+    function choose(name: string) {
+        profiles.active = name;
+        picker = false;
+        save();
+        focusFirst();
+    }
+    function addProfile() {
+        let i = 1;
+        while (profiles.profiles.some((x) => x.name === "Profile " + i)) i++;
+        const name = "Profile " + i;
+        profiles.profiles.push({ ...profile, name });
+        choose(name);
+    }
+    function ask(text: string, action: () => void) {
+        modal = text;
+        confirm = action;
+        popup.showModal();
+        focusFirst("dialog");
+    }
+    function removeProfile(name: string) {
+        if (profiles.profiles.length <= 1) return;
+        ask("Delete " + name + "?", () => {
+            profiles.profiles = profiles.profiles.filter(
+                (x) => x.name !== name,
+            );
+            choose(
+                name === profiles.active
+                    ? profiles.profiles[0].name
+                    : profiles.active,
+            );
+        });
+    }
+    function channel(t: Target) {
+        return mixer.channels.find((c) => c.pid === t.pid);
+    }
+    function appName(t: Target) {
+        return t.process.replace(/\.exe$/i, "");
+    }
+    async function refresh() {
+        if (loading || hidden || session.demo) return;
+        loading = true;
+        const e = epoch,
+            revision = audioRevision;
+        try {
+            const now = await desktop.session();
+            if (e !== epoch) return;
+            if (now.demo) {
+                const data = fixture();
+                session = data.session;
+                mixer = data.mixer;
+                media = data.media;
+                return;
+            }
+            session = now;
+            if (selected && !target && page === "Window options") {
+                page = "";
+                trail = [];
+                popup.close();
+                notify("Window no longer available");
+            }
+            await Promise.all([
+                desktop
+                    .mixer()
+                    .then((data) => {
+                        if (
+                            e === epoch &&
+                            revision === audioRevision &&
+                            !writing.size
+                        )
+                            mixer = data;
+                    })
+                    .catch(() => {}),
+                desktop
+                    .media(now.generation)
+                    .then((data) => {
+                        if (e === epoch) media = data;
+                    })
+                    .catch(() => {
+                        if (e === epoch) media = null;
+                    }),
+            ]);
+        } catch (e) {
+            notify(e);
+        } finally {
+            loading = false;
+        }
+    }
+    async function show() {
+        hidden = false;
+        epoch++;
+        loading = false;
+        picker = false;
+        popup?.close();
+        page = "";
+        trail = [];
+        tab = 0;
+        if (!native) {
+            const f = fixture();
+            session = f.session;
+            media = f.media;
+            mixer = f.mixer;
+        } else {
+            await refresh();
+            await invoke("set_side", { right: profile.side === "Right" });
+        }
+        await focusFirst();
+        if (native)
+            requestAnimationFrame(() =>
+                invoke("frame", { summary: "interface ready" }),
+            );
+    }
+    function hide() {
+        hidden = true;
+        epoch++;
+        clearTimeout(repeat);
+        if (native) desktop.hide().catch(notify);
+    }
+    function changeTab(i: number) {
+        document.documentElement.style.setProperty(
+            "--dir",
+            i > tab ? "15%" : "-15%",
+        );
+        tab = (i + 3) % 3;
+        page = "";
+        trail = [];
+        picker = false;
+        selected = "";
+        focusFirst();
+        main.scrollTop = 0;
+    }
+    function go(next: string, t?: Target) {
+        trail.push({
+            page,
+            index: items(main).indexOf(document.activeElement as HTMLElement),
+            scroll: main.scrollTop,
+        });
+        if (t) selected = t.id;
+        page = next;
+        main.scrollTop = 0;
+        focusFirst();
+    }
+    async function back(depth = trail.length - 1) {
+        if (popup.open) {
+            popup.close();
+            return;
+        }
+        if (picker) {
+            picker = false;
+            document.querySelector<HTMLElement>(".profile")?.focus();
+            return;
+        }
+        if (!trail.length) {
+            if (tab) changeTab(0);
+            else hide();
+            return;
+        }
+        const prev = trail[depth];
+        trail = trail.slice(0, depth);
+        page = prev.page;
+        await tick();
+        items(main)[Math.max(0, prev.index)]?.focus({ preventScroll: true });
+        main.scrollTop = prev.scroll;
+    }
+    async function act(t: Target, op: Operation) {
+        try {
+            if (session.demo) {
+                if (op === "close")
+                    session.windows = session.windows.filter(
+                        (x) => x.id !== t.id,
+                    );
+                if (
+                    op === "minimize" ||
+                    op === "restore" ||
+                    op === "maximize"
+                ) {
+                    t.minimized = op === "minimize";
+                    t.maximized = op === "maximize";
+                }
+                if (op === "pin" || op === "unpin") t.pinned = op === "pin";
+                if (op === "focus") {
+                    hide();
+                    return;
+                }
+            } else {
+                await desktop.act(t.id, op, session.generation);
+                if (op === "focus") return;
+                notify("Window request sent");
+            }
+            if (op === "close") changeTab(tab);
+            await refresh();
+        } catch (e) {
+            notify(e);
+        }
+    }
+    let audioRevision = 0;
+    const pending = new Map<string, { percent: number } | { muted: boolean }>();
+    const writing = new Set<string>();
+    async function adjust(
+        c: Channel,
+        change: { percent: number } | { muted: boolean },
+    ) {
+        Object.assign(c, change);
+        if (session.demo) return;
+        const token = session.generation;
+        audioRevision++;
+        const key = JSON.stringify([token, c.id, "percent" in change]);
+        pending.set(key, change);
+        if (writing.has(key)) return;
+        writing.add(key);
+        try {
+            while (
+                pending.has(key) &&
+                token === session.generation &&
+                !hidden
+            ) {
+                const next = pending.get(key)!;
+                pending.delete(key);
+                const result = await desktop.set(c.id, next, token);
+                if (!pending.has(key))
+                    Object.assign(
+                        c,
+                        "percent" in next
+                            ? { percent: result.percent }
+                            : { muted: result.muted },
+                    );
+            }
+        } catch (e) {
+            notify(e);
+        } finally {
+            pending.delete(key);
+            writing.delete(key);
+        }
+    }
+    async function mic() {
+        const m = mixer.microphone;
+        if (!m) return;
+        try {
+            if (session.demo) m.muted = !m.muted;
+            else
+                mixer.microphone = await desktop.mic(
+                    m.id,
+                    !m.muted,
+                    session.generation,
+                );
+        } catch (e) {
+            notify(e);
+        }
+    }
+    async function transport(cmd: Transport) {
+        if (!media) return;
+        if (session.demo) {
+            if (cmd === "next" || cmd === "previous")
+                media.title =
+                    media.title === "Afterglow" ? "Night Drive" : "Afterglow";
+            else media.playing = cmd === "play";
+            return;
+        }
+        try {
+            media = await desktop.media(session.generation, [
+                media.source,
+                cmd,
+            ]);
+        } catch (e) {
+            notify(e);
+        }
+    }
+    function launch(action: string) {
+        if (session.demo) {
+            notify(action + " · Demo");
+            return;
+        }
+        invoke("launch", { action, token: session.generation })
+            .then(() => hide())
+            .catch(notify);
+    }
+    let lastMain: HTMLElement | undefined;
+    let activeId = $state("");
+    let current = $derived(
+        tab === 1 && !page ? list.find((t) => t.id === activeId) : undefined,
+    );
+    function focusChanged(e: FocusEvent) {
+        const t = e.target as HTMLElement;
+        if (t.closest("footer")) return;
+        if (main?.contains(t)) lastMain = t;
+        activeId = t.closest<HTMLElement>("[data-id]")?.dataset.id ?? "";
+    }
+    function input(key: string) {
+        if (hidden) {
+            if (!native) show();
+            return;
+        }
+        const focused = document.activeElement as HTMLElement;
+        if (popup.open || picker) {
+            if (key === "Escape") back();
+            else if (key === "Enter") focused.click();
+            else if (key.startsWith("Arrow"))
+                move(
+                    popup.open ? popup : document.querySelector(".menu")!,
+                    key,
+                );
+            return;
+        }
+        if (key === "Escape") {
+            back();
+            return;
+        }
+        if (key === "PageUp" || key === "PageDown") {
+            changeTab(tab + (key === "PageUp" ? -1 : 1));
+            return;
+        }
+        if (key === "Enter") {
+            if (focused.closest("footer")) {
+                items(main)[0]?.focus();
+                return;
+            }
+            if (current) act(current, "focus");
+            else focused.click();
+            return;
+        }
+        if (key === "x" && !page) {
+            const t = current ?? (tab === 0 ? game : null);
+            if (t) go("Window options", t);
+            return;
+        }
+        if (current && key === "y") {
+            const c = channel(current);
+            if (c) adjust(c, { muted: !c.muted });
+            return;
+        }
+        if (key === "y" && tab === 0 && !page && session.demo)
+            notify("Steam Overlay · Demo");
+        if (!key.startsWith("Arrow")) return;
+        if (tab === 1 && !page && main.contains(focused)) {
+            if (key === "ArrowLeft" || key === "ArrowRight") {
+                const c = current && channel(current);
+                if (c)
+                    adjust(c, {
+                        percent: Math.min(
+                            100,
+                            Math.max(
+                                0,
+                                c.percent + (key === "ArrowLeft" ? -1 : 1),
+                            ),
+                        ),
+                    });
+                return;
+            }
+            const rows = [
+                ...main.querySelectorAll<HTMLElement>(".switch,.advanced"),
+            ];
+            const idx = current ? list.indexOf(current) : rows.length - 1;
+            const next = rows[idx + (key === "ArrowUp" ? -1 : 1)];
+            if (next) {
+                next.focus();
+                next.closest(".card")?.scrollIntoView({ block: "nearest" });
+                return;
+            }
+        }
+        if (
+            focused instanceof HTMLInputElement &&
+            (key === "ArrowLeft" || key === "ArrowRight")
+        ) {
+            focused.value = String(
+                +focused.value + (key === "ArrowLeft" ? -1 : 1),
+            );
+            focused.dispatchEvent(new Event("input", { bubbles: true }));
+            return;
+        }
+        move(document.querySelector("article")!, key);
+    }
+    function keydown(e: KeyboardEvent) {
+        if (e.altKey || e.metaKey || e.ctrlKey) return;
+        pointer = false;
+        pad = false;
+        if (e.key === "F8" && native) {
+            desktop.exit();
+            return;
+        }
+        if (
+            ["Enter", "Escape", "PageUp", "PageDown", "x", "y"].includes(
+                e.key,
+            ) ||
+            e.key.startsWith("Arrow")
+        ) {
+            e.preventDefault();
+            if (!e.repeat || e.key.startsWith("Arrow")) input(e.key);
+        }
+    }
+    function controller(key: string) {
+        clearTimeout(repeat);
+        if (!key || !document.hasFocus()) return;
+        const started = performance.now();
+        function run() {
+            if (hidden || !document.hasFocus()) return;
+            pointer = false;
+            pad = true;
+            input(key);
+            if (key.startsWith("Arrow")) {
+                const time = performance.now() - started;
+                const slider =
+                    (current ||
+                        document.activeElement instanceof HTMLInputElement) &&
+                    ["ArrowLeft", "ArrowRight"].includes(key);
+                repeat = window.setTimeout(
+                    run,
+                    time < 45
+                        ? 290
+                        : slider
+                          ? Math.max(24, 150 - time * 0.078)
+                          : 145,
+                );
+            }
+        }
+        run();
+    }
+    onMount(() => {
+        const time = () =>
+            (clock = new Date().toLocaleTimeString(undefined, {
+                hour: "numeric",
+                minute: "2-digit",
+            }));
+        time();
+        Object.assign(window, { nativeShow: show, nativeKey: controller });
+        if (native) invoke("ready").catch(notify);
+        else show();
+        const interval = setInterval(() => {
+            time();
+            if (native && document.hasFocus() && !writing.size && !popup.open)
+                refresh();
+        }, 3000);
+        return () => {
+            clearInterval(interval);
+            clearTimeout(repeat);
+        };
+    });
+</script>
+
+<svelte:window
+    onkeydown={keydown}
+    onfocusin={focusChanged}
+    onpointerdown={(e) => {
+        pad = false;
+        pointer = true;
+        if (!(e.target as Element).closest(".profile,.menu")) picker = false;
+    }}
+/>
+{#snippet hint(key: string)}<kbd>
+        {pad ? key : (names[key] ?? key)}
+    </kbd>{/snippet}
+{#snippet shield(value: boolean | null)}
+    {#if value !== false}<span
+            class="shield"
+            title={value ? "Running as administrator" : "Privileges unknown"}
+        >
+            {#if value}<ShieldCheck />{:else}<ShieldQuestion />{/if}
+        </span>{/if}
+{/snippet}
+{#snippet slider(c: Channel, label: string, compact = false)}
+    <Volume
+        channel={c}
+        {label}
+        {compact}
+        setLevel={(percent) => adjust(c, { percent })}
+        mute={() => adjust(c, { muted: !c.muted })}
+    />
+{/snippet}
+{#snippet arrow()}<ChevronRight />{/snippet}
+{#snippet setting(name: string, value = "")}
+    <button class="row" onclick={() => go(name)}>
+        <Settings />{name}<small>{value}</small>{@render arrow()}
+    </button>
+{/snippet}
+<article
+    class:pointer
+    class:pad
+    class:hidden
+    style:--accent={profile.accent}
+    style:--scale={profile.scale / 100}
+>
+    <header>
+        <img src="/logo.svg" alt="Game Session Overlay" />{@render shield(
+            session.elevated,
+        )}
+        <button
+            class="profile"
+            aria-expanded={picker}
+            onclick={() => {
+                picker = !picker;
+                if (picker) focusFirst(".menu");
+            }}
+        >
+            {profile.name}<ChevronDown />
+        </button>
+        {#if picker}<div class="menu">
+                {#each profiles.profiles as p}<button
+                        onclick={() => choose(p.name)}
+                    >
+                        {p.name}{#if profile === p}<Check />{/if}
+                    </button>{/each}
+                <button onclick={() => changeTab(2)}>
+                    Manage profiles <ChevronRight />
+                </button>
+            </div>{/if}
+        {#if session.controller}<span
+                class="battery"
+                class:danger={["Low", "Empty"].includes(session.controller)}
+                title={session.controller}
+            >
+                <Gamepad2 />{session.controller === "Wired"
+                    ? ""
+                    : session.controller}
+            </span>{/if}
+        <time>{clock}</time>
+    </header>
+    <nav>
+        <button onclick={() => changeTab(tab - 1)}>{@render hint("LB")}</button>
+        {#each tabs as name, i}<button
+                class:active={tab === i}
+                onclick={() => changeTab(i)}
+            >
+                {name}
+            </button>{/each}
+        <button onclick={() => changeTab(tab + 1)}>{@render hint("RB")}</button>
+    </nav>
+    {#if page}<div class="crumb">
+            <button aria-label="Back" onclick={() => back()}>
+                <ArrowLeft />
+            </button>{#each trail as t, i}<button onclick={() => back(i)}>
+                    {t.page || tabs[tab]}
+                </button>{/each}
+        </div>{/if}
+    <main bind:this={main}>
+        {#key tab + page}
+            <div
+                class="screen"
+                class:detail={!!page}
+                class:home={!page && !tab}
+            >
+                {#if page === "Window options" && target}
+                    {@const t = target}
+                    <div class="banner" class:art={game === t}>
+                        <h2>{appName(t)} {@render shield(t.elevated)}</h2>
+                        <small>
+                            {t.minimized
+                                ? "Minimized"
+                                : t === game
+                                  ? "Current game"
+                                  : t.maximized
+                                    ? "Maximized"
+                                    : "Running"} · {t.process}
+                        </small>
+                    </div>
+                    {#if t.elevated && session.elevated === false}<p>
+                            Some window actions may require administrator
+                            approval.
+                        </p>{/if}
+                    {#if channel(t)}{@render slider(
+                            channel(t)!,
+                            "App volume",
+                        )}{/if}
+                    <button class="row" onclick={() => go("Advanced mixer")}>
+                        <Headphones />Audio sessions<ChevronRight />
+                    </button>
+                    <h3>Window</h3>
+                    <div class="pair">
+                        <button
+                            onclick={() =>
+                                act(t, t.minimized ? "restore" : "minimize")}
+                        >
+                            <Minus />{t.minimized ? "Restore" : "Minimize"}
+                        </button><button
+                            onclick={() =>
+                                act(t, t.maximized ? "restore" : "maximize")}
+                        >
+                            <Maximize />{t.maximized ? "Restore" : "Maximize"}
+                        </button>
+                    </div>
+                    <button
+                        class="row"
+                        onclick={() => act(t, t.pinned ? "unpin" : "pin")}
+                    >
+                        <Pin />Always on top<small>
+                            {t.pinned ? "On" : "Off"}
+                        </small>
+                    </button>
+                    <button class="row" onclick={() => go("Window details")}>
+                        <Info />Window details<ChevronRight />
+                    </button>
+                    <h3>Session</h3>
+                    <button
+                        class="row danger"
+                        onclick={() =>
+                            ask("Close " + t.title + "?", () =>
+                                act(t, "close"),
+                            )}
+                    >
+                        <X />Close window…
+                    </button>
+                {:else if page === "Window details" && target}
+                    <h2>{page}</h2>
+                    <p>{target.title}</p>
+                    <p>{target.process} · PID {target.pid}</p>
+                    {#each [["Application", target.elevated], ["Overlay", session.elevated]] as [name, elevated]}<p>
+                            {name} · {elevated === null
+                                ? "Unknown"
+                                : elevated
+                                  ? "Administrator"
+                                  : "Standard"}
+                        </p>{/each}
+                    <button onclick={() => back()}>Back</button>
+                {:else if page === "Advanced mixer"}
+                    <h2>{page}</h2>
+                    {#each mixer.channels as c (c.id)}
+                        {@const t = list.find((t) => t.pid === c.pid)}
+                        {@render slider(
+                            c,
+                            t
+                                ? appName(t)
+                                : c.pid
+                                  ? "Process " + c.pid
+                                  : "System sounds",
+                        )}
+                    {:else}<p>No active audio sessions</p>{/each}
+                    <button
+                        class="row"
+                        onclick={() => launch("Sound settings")}
+                    >
+                        <Headphones />Windows sound settings<ChevronRight />
+                    </button>
+                {:else if page === "Appearance"}
+                    <h2>{page}</h2>
+                    {#each ["#ffc038", "#82cffc", "#75e5b6"] as accent, i}
+                        <button
+                            class="row"
+                            style:color={accent}
+                            onclick={() => {
+                                profile.accent = accent;
+                                save();
+                            }}
+                        >
+                            <Palette />{["Amber", "Ice", "Mint"][
+                                i
+                            ]}{#if accent === profile.accent}<Check />{/if}
+                        </button>{/each}
+                {:else if page === "Preferences"}
+                    <h2>{page}</h2>
+                    <button
+                        class="row"
+                        onclick={() => {
+                            profile.scale = (
+                                {
+                                    100: 115,
+                                    115: 130,
+                                    130: 150,
+                                    150: 100,
+                                } as Record<number, number>
+                            )[profile.scale];
+                            save();
+                        }}
+                    >
+                        Interface scale<small>{profile.scale}%</small>
+                    </button>
+                    <button
+                        class="row"
+                        onclick={() => {
+                            profile.side =
+                                profile.side === "Left" ? "Right" : "Left";
+                            save();
+                        }}
+                    >
+                        Panel side<small>{profile.side}</small>
+                    </button>
+                {:else if page}
+                    <h2>{page}</h2>
+                    <button onclick={() => back()}>Back</button>
+                {:else if tab === 0}
+                    {#if game}
+                        {@const t = game}
+                        <button
+                            class="hero art"
+                            onclick={() => act(t, "focus")}
+                        >
+                            {#if session.demo}<span class="store">
+                                    <Brand name="steam" />
+                                </span>{/if}
+                            <strong>
+                                {session.demo ? t.title : appName(t)}
+                            </strong>
+                            <span>
+                                <Play fill="currentColor" />{session.demo
+                                    ? "Resume game"
+                                    : "Resume"}
+                            </span>{@render shield(t.elevated)}
+                        </button>
+                        <div class="pair hints">
+                            <button onclick={() => go("Window options", t)}>
+                                {@render hint("X")} Window options
+                            </button>
+                            {#if session.demo}<button
+                                    onclick={() => input("y")}
+                                >
+                                    {@render hint("Y")} Steam Overlay
+                                </button>{/if}
+                        </div>
+                    {:else}<button
+                            class="hero art"
+                            onclick={() => changeTab(1)}
+                        >
+                            <strong>Choose a window</strong><span>
+                                Running apps <ChevronRight />
+                            </span>
+                        </button>{/if}
+                    <div class="pair separated">
+                        <button onclick={() => launch("Screenshot")}>
+                            <Camera />Screenshot
+                        </button><button onclick={() => launch("Keyboard")}>
+                            <Keyboard />Keyboard
+                        </button>
+                    </div>
+                    <div class="strip separated">
+                        {#if game && channel(game)}{@render slider(
+                                channel(game)!,
+                                session.demo ? "Game volume" : "App volume",
+                            )}{:else}<button
+                                onclick={() => go("Advanced mixer")}
+                            >
+                                <SlidersHorizontal />Volume mixer
+                            </button>{/if}
+                        <button
+                            disabled={!mixer.microphone}
+                            class:danger={mixer.microphone?.muted}
+                            aria-label="Microphone"
+                            title={mixer.microphone?.muted
+                                ? "Unmute microphone"
+                                : "Mute microphone"}
+                            onclick={mic}
+                        >
+                            {#if mixer.microphone?.muted}<MicOff />{:else}<Mic
+                                />{/if}
+                        </button>
+                        <button
+                            aria-label="Sound settings"
+                            title="Sound settings"
+                            onclick={() => launch("Sound settings")}
+                        >
+                            <Headphones />
+                        </button>
+                    </div>
+                    <div class="pair launch separated">
+                        <button onclick={() => launch("Playnite")}>
+                            <Brand name="playnite" />Playnite
+                        </button><button onclick={() => launch("Steam")}>
+                            <Brand name="steam" />Steam<br />Big Picture
+                        </button>
+                    </div>
+                    <div class="song" class:separated={media !== null}>
+                        {#if media}<i class="cover" class:album={session.demo}>
+                                {#if !session.demo}<Music />{/if}
+                            </i>
+                            <div>
+                                <b>{media.title}</b><small>
+                                    {media.artist}
+                                </small>
+                                <div class="pair">
+                                    <button
+                                        aria-label="Previous"
+                                        onclick={() => transport("previous")}
+                                    >
+                                        <SkipBack />
+                                    </button>
+                                    <button
+                                        aria-label="Play or pause"
+                                        onclick={() =>
+                                            transport(
+                                                media?.playing
+                                                    ? "pause"
+                                                    : "play",
+                                            )}
+                                    >
+                                        {#if media.playing}<Pause />{:else}<Play
+                                            />{/if}
+                                    </button>
+                                    <button
+                                        aria-label="Next"
+                                        onclick={() => transport("next")}
+                                    >
+                                        <SkipForward />
+                                    </button>
+                                </div>
+                            </div>{/if}
+                    </div>
+                {:else if tab === 1}
+                    <h2>Running apps <small>{list.length}</small></h2>
+                    {#each list as t (t.id)}
+                        {@const c = channel(t)}
+                        <div class="card" data-id={t.id}>
+                            <div class="top">
+                                <button
+                                    class="switch"
+                                    onclick={() => act(t, "focus")}
+                                >
+                                    {#if t === game}<i class="thumb art"
+                                        ></i>{:else}<Brand
+                                            name={t.process.toLowerCase()}
+                                        />{/if}
+                                    <span>
+                                        <b>
+                                            {appName(t)}
+                                            {@render shield(t.elevated)}
+                                        </b><small>
+                                            {t.minimized
+                                                ? "Minimized"
+                                                : t === game
+                                                  ? "Current game"
+                                                  : t.process
+                                                          .toLowerCase()
+                                                          .startsWith(
+                                                              "spotify",
+                                                          ) && media
+                                                    ? media.title +
+                                                      " — " +
+                                                      media.artist
+                                                    : t.title}
+                                        </small>
+                                    </span>
+                                    {#if c?.active && !c.muted && c.percent}<span
+                                            class="meter"
+                                            title="Audio active"
+                                        >
+                                            <i></i><i></i><i></i>
+                                        </span>{/if}
+                                </button>
+                                <button
+                                    aria-label={"Options for " + appName(t)}
+                                    onclick={() => go("Window options", t)}
+                                >
+                                    <Ellipsis />
+                                </button>
+                            </div>
+                            {#if c}{@render slider(
+                                    c,
+                                    appName(t) + " volume",
+                                    true,
+                                )}{/if}
+                        </div>
+                    {:else}<p>No windows available</p>{/each}
+                    <button
+                        class="row advanced"
+                        onclick={() => go("Advanced mixer")}
+                    >
+                        <SlidersHorizontal />Advanced mixer <ChevronRight />
+                    </button>
+                {:else}
+                    <div class="between">
+                        <h2>Profiles</h2>
+                        <button onclick={addProfile}><Plus />New</button>
+                    </div>
+                    <div class="tiles">
+                        {#each profiles.profiles as p (p.name)}<div>
+                                <button
+                                    class="tile art"
+                                    onclick={() => choose(p.name)}
+                                >
+                                    <Monitor />{p.name}{#if p === profile}<Check
+                                        />{/if}
+                                </button><button
+                                    class="remove"
+                                    aria-label={"Delete " + p.name}
+                                    disabled={profiles.profiles.length === 1}
+                                    onclick={() => removeProfile(p.name)}
+                                >
+                                    <Trash2 />
+                                </button>
+                            </div>{/each}
+                    </div>
+                    <h3>Display</h3>
+                    <button class="row" onclick={() => go("Preferences")}>
+                        <Monitor />Panel side<small>
+                            {profile.side}
+                        </small><ChevronRight />
+                    </button>
+                    <button class="row" onclick={() => go("Preferences")}>
+                        <Scaling />Scale<small>
+                            {profile.scale}%
+                        </small><ChevronRight />
+                    </button>
+                    <h3>Controllers</h3>
+                    <div class="row">
+                        <Gamepad2 />XInput<small>
+                            {session.controller || "Disconnected"}
+                        </small>
+                    </div>
+                    <h3>Settings</h3>
+                    {@render setting("Appearance")}{@render setting(
+                        "Preferences",
+                    )}
+                    <button class="row" onclick={() => refresh()}>
+                        <RefreshCw />Refresh devices
+                    </button>
+                    <button
+                        class="row danger"
+                        onclick={() =>
+                            ask("Exit Game Session Overlay?", () =>
+                                native ? desktop.exit() : hide(),
+                            )}
+                    >
+                        <Power />Exit overlay…
+                    </button>
+                {/if}
+            </div>
+        {/key}
+    </main>
+    <footer>
+        <button
+            onclick={() => {
+                if (current) act(current, "focus");
+                else
+                    (lastMain?.isConnected
+                        ? lastMain
+                        : items(main)[0]
+                    )?.click();
+            }}
+        >
+            {@render hint("A")}{current ? "Switch" : "Select"}
+        </button>
+        {#if current}<button onclick={() => input("x")}>
+                {@render hint("X")}Options
+            </button>{#if channel(current)}<button onclick={() => input("y")}>
+                    {@render hint("Y")}{channel(current)?.muted
+                        ? "Unmute"
+                        : "Mute"}
+                </button>{/if}{/if}
+        <button onclick={() => back()}>
+            {@render hint("B")}{tab || page ? "Back" : "Hide"}
+        </button>
+    </footer>
+    {#if message}<aside role="status">{message}</aside>{/if}
+    <dialog bind:this={popup}>
+        <h2>{modal}</h2>
+        <div class="pair">
+            <button onclick={() => popup.close()}>Cancel</button><button
+                class="danger"
+                onclick={() => {
+                    popup.close();
+                    confirm();
+                }}
+            >
+                Confirm
+            </button>
+        </div>
+    </dialog>
+</article>

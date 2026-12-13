@@ -1,0 +1,99 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+export const native = isTauri();
+export interface Target {
+    id: string;
+    pid: number;
+    title: string;
+    process: string;
+    elevated: boolean | null;
+    minimized: boolean;
+    maximized: boolean;
+    pinned: boolean;
+}
+export interface Session {
+    generation: number;
+    demo: boolean;
+    windows: Target[];
+    foreground: string | null;
+    elevated: boolean | null;
+    controller: string | null;
+}
+export interface Channel {
+    id: string;
+    pid: number;
+    percent: number;
+    muted: boolean;
+    active: boolean;
+}
+export interface Mixer {
+    channels: Channel[];
+    microphone: { id: string; muted: boolean } | null;
+}
+export interface Media {
+    source: string;
+    title: string;
+    artist: string;
+    playing: boolean;
+}
+export type Transport = "play" | "pause" | "next" | "previous";
+export type Operation =
+    "focus" | "minimize" | "maximize" | "restore" | "pin" | "unpin" | "close";
+export const desktop = {
+    session: () => invoke<Session>("session"),
+    act: (id: string, op: Operation, token: number) =>
+        invoke("act", { id, op, token }),
+    mixer: () => invoke<Mixer>("mixer"),
+    set: (
+        id: string,
+        change: { percent: number } | { muted: boolean },
+        token: number,
+    ) => invoke<Channel>("change_volume", { id, change, token }),
+    mic: (id: string, muted: boolean, token: number) =>
+        invoke<NonNullable<Mixer["microphone"]>>("microphone", {
+            id,
+            muted,
+            token,
+        }),
+    media: (token: number, request?: [string, Transport]) =>
+        invoke<Media>("playback", { request: request ?? null, token }),
+    hide: () => invoke("conceal"),
+    exit: () => invoke("quit"),
+};
+export function fixture() {
+    const windows = ["Northwind", "Spotify", "Discord"].map((title, index) => ({
+        id: String(index),
+        pid: index,
+        title,
+        process: title + ".exe",
+        elevated: false,
+        minimized: index === 2,
+        maximized: false,
+        pinned: false,
+    }));
+    return {
+        session: {
+            demo: true,
+            windows,
+            foreground: "0",
+            generation: 0,
+            elevated: false,
+            controller: "84%",
+        },
+        mixer: {
+            channels: [70, 40, 85, 52].map((percent, pid) => ({
+                percent,
+                pid,
+                id: String(pid),
+                muted: false,
+                active: pid < 2,
+            })),
+            microphone: { id: "demo", muted: true },
+        },
+        media: {
+            title: "Afterglow",
+            artist: "Solstice",
+            source: "Spotify",
+            playing: true,
+        },
+    };
+}

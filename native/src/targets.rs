@@ -50,6 +50,7 @@ impl Identity {
 pub struct Target {
     #[serde(skip)]
     pub identity: Identity,
+    pub pid: u32,
     pub id: String,
     pub title: String,
     pub process: String,
@@ -145,6 +146,7 @@ pub fn observe(handle: usize) -> Option<Target> {
         }
         Some(Target {
             identity,
+            pid,
             id: identity.key(),
             title: String::from_utf16_lossy(&caption[..count as usize]),
             process: name.rsplit('\\').next()?.to_owned(),

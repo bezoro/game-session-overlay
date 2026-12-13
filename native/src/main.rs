@@ -1,0 +1,381 @@
+#![windows_subsystem = "windows"]
+mod desktop;
+use std::{
+    env,
+    fs::OpenOptions,
+    io::Write,
+    ptr::null_mut,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tauri::{Manager, WebviewWindow};
+use windows_sys::Win32::{
+    Graphics::{Dwm::*, Gdi::*},
+    System::LibraryLoader::*,
+    UI::{
+        Input::{KeyboardAndMouse::*, XboxController::*},
+        WindowsAndMessaging::*,
+    },
+};
+static START: OnceLock<Instant> = OnceLock::new();
+static PREV: Mutex<(usize, u32)> = Mutex::new((0, 0));
+static OPEN: Mutex<Option<Instant>> = Mutex::new(None);
+fn flag(s: &str) -> bool {
+    env::args().any(|a| a == s)
+}
+fn log(s: &str) {
+    if !flag("--verify") {
+        return;
+    }
+    let path = env::current_exe().unwrap().with_file_name("session.log");
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {}", START.get().unwrap().elapsed().as_millis(), s);
+    }
+}
+fn handle(w: &WebviewWindow) -> *mut std::ffi::c_void {
+    w.hwnd().unwrap().0
+}
+fn pid(h: *mut std::ffi::c_void) -> u32 {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(h, &mut id);
+        id
+    }
+}
+fn budget(w: &WebviewWindow, low: bool) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, TrySuspendCompletedHandler};
+    use windows_core::Interface;
+    let _ = w.with_webview(move |view| unsafe {
+        let Ok(core) = view.controller().CoreWebView2() else {
+            return;
+        };
+        if let Ok(memory) = core.cast::<ICoreWebView2_19>() {
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = memory.SetMemoryUsageTargetLevel(level);
+        }
+        if let Ok(runtime) = core.cast::<ICoreWebView2_3>() {
+            if low {
+                let _ = view.controller().SetIsVisible(false);
+                let handler = TrySuspendCompletedHandler::create(Box::new(|hr, ok| {
+                    if flag("--verify") {
+                        log(&format!("suspend={ok:?} hr={hr:?}"))
+                    }
+                    Ok(())
+                }));
+                if let Err(e) = runtime.TrySuspend(&handler) {
+                    log(&e.to_string());
+                }
+            } else {
+                let _ = runtime.Resume();
+                let _ = view.controller().SetIsVisible(true);
+            }
+        }
+    });
+}
+fn open(w: &WebviewWindow) {
+    desktop::invalidate();
+    let start = Instant::now();
+    let h = handle(w);
+    unsafe {
+        let target = GetForegroundWindow();
+        if target != h
+            && !target.is_null()
+            && pid(target) != std::process::id()
+            && IsWindowVisible(target) != 0
+        {
+            *PREV.lock().unwrap() = (target as usize, pid(target));
+        }
+        let mut mi = MONITORINFO::default();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
+        if GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTOPRIMARY), &mut mi) == 0 {
+            return;
+        }
+        let r = mi.rcMonitor;
+        let height = r.bottom - r.top;
+        let width = r.right - r.left;
+        let pw = (height * 55 / 100).min(width * 96 / 100);
+        let x = if flag("--right") {
+            r.right - pw - width / 50
+        } else {
+            r.left + width / 50
+        };
+        SetWindowPos(
+            h,
+            HWND_TOPMOST,
+            x,
+            r.top + height / 40,
+            pw,
+            height * 95 / 100,
+            SWP_NOACTIVATE,
+        );
+    }
+    *OPEN.lock().unwrap() = Some(start);
+    budget(w, false);
+    if let Err(e) = w.show() {
+        log(&e.to_string());
+        return;
+    }
+    let _ = w.set_focus();
+    let _ = w.eval("window.nativeShow()");
+}
+#[tauri::command]
+fn conceal(window: WebviewWindow) {
+    desktop::invalidate();
+    let h = handle(&window);
+    let (target, id) = *PREV.lock().unwrap();
+    unsafe {
+        let ours = GetForegroundWindow() == h;
+        let t = target as *mut _;
+        let valid = ours && id != 0 && pid(t) == id && IsWindowVisible(t) != 0;
+        if valid {
+            SetForegroundWindow(t);
+        }
+        let _ = window.hide();
+        budget(&window, true);
+        let after = GetForegroundWindow();
+        if valid
+            && after != t
+            && (after.is_null() || after == h || pid(after) == std::process::id())
+            && pid(t) == id
+        {
+            SetForegroundWindow(t);
+        }
+        let hidden = IsWindowVisible(h) == 0;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            log(&format!(
+                "hidden={} restored={} prior_focus={}",
+                hidden,
+                GetForegroundWindow() as usize == target,
+                ours
+            ));
+        });
+    }
+}
+#[tauri::command]
+fn quit(window: WebviewWindow) {
+    conceal(window.clone());
+    window.app_handle().exit(0)
+}
+#[tauri::command]
+fn frame(window: WebviewWindow, summary: String) {
+    if let Some(t) = OPEN.lock().unwrap().take() {
+        log(&format!(
+            "frame_ms={} focused={} {}",
+            t.elapsed().as_millis(),
+            unsafe { GetForegroundWindow() == handle(&window) },
+            summary
+        ));
+    }
+}
+fn toggle(w: &WebviewWindow) {
+    let window = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if window.is_visible().unwrap_or(false) {
+            conceal(window)
+        } else {
+            open(&window)
+        }
+    });
+}
+fn shortcuts(w: WebviewWindow) {
+    unsafe {
+        let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        if RegisterHotKey(null_mut(), 1, mods, VK_F10 as _) == 0 {
+            log("Shortcut unavailable");
+            let _ = w.eval("alert('Ctrl+Alt+F10 unavailable · Alt+F4 to exit')");
+            return;
+        }
+        log("Toggle hotkey registered");
+        if RegisterHotKey(null_mut(), 2, mods, VK_F11 as _) == 0 {
+            log("Exit hotkey unavailable");
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_HOTKEY {
+                if msg.wParam == 1 {
+                    toggle(&w)
+                } else {
+                    w.app_handle().exit(0);
+                    break;
+                }
+            }
+        }
+    }
+}
+type Input = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
+fn direction(g: XINPUT_GAMEPAD) -> &'static str {
+    let b = g.wButtons;
+    if b & 1 != 0 || g.sThumbLY > 19000 {
+        "ArrowUp"
+    } else if b & 2 != 0 || g.sThumbLY < -19000 {
+        "ArrowDown"
+    } else if b & 4 != 0 || g.sThumbLX < -19000 {
+        "ArrowLeft"
+    } else if b & 8 != 0 || g.sThumbLX > 19000 {
+        "ArrowRight"
+    } else if b & 0x1000 != 0 {
+        "Enter"
+    } else if b & 0x2000 != 0 {
+        "Escape"
+    } else if b & 0x4000 != 0 {
+        "x"
+    } else if b & 0x8000 != 0 {
+        "y"
+    } else if b & 256 != 0 {
+        "PageUp"
+    } else if b & 512 != 0 {
+        "PageDown"
+    } else {
+        ""
+    }
+}
+fn controller(w: WebviewWindow) {
+    unsafe {
+        let h = handle(&w);
+        let guide = flag("--guide");
+        let dll = GetModuleHandleA(c"xinput1_4.dll".as_ptr().cast());
+        let ext = if guide {
+            GetProcAddress(dll, 100 as *const u8).map(|f| std::mem::transmute::<_, Input>(f))
+        } else {
+            None
+        };
+        let read: Input = ext.unwrap_or(XInputGetState);
+        let mut last = "";
+        let mut held = false;
+        let mut connected = None;
+        let mut armed = false;
+        loop {
+            let active = GetForegroundWindow() == h && IsWindowVisible(h) != 0;
+            if !active && !guide {
+                armed = false;
+                last = "";
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let mut input = XINPUT_STATE::default();
+            let found = (0..4).find(|&i| read(i, &mut input) == 0);
+            if connected != Some(found) {
+                log(&format!("xinput={:?} guide_api={}", found, ext.is_some()));
+                connected = Some(found)
+            }
+            let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
+            if held && !down && found.is_some() {
+                toggle(&w)
+            }
+            held = down;
+            let k = if found.is_some() {
+                direction(input.Gamepad)
+            } else {
+                ""
+            };
+            if !active || found.is_none() {
+                armed = false
+            } else if k.is_empty() {
+                armed = true
+            }
+            let key = if armed { k } else { "" };
+            if key != last {
+                let _ = w.eval(format!("window.nativeKey('{key}')"));
+                last = key;
+            }
+            std::thread::sleep(Duration::from_millis(if active && found.is_some() {
+                10
+            } else if found.is_some() {
+                40
+            } else {
+                400
+            }));
+        }
+    }
+}
+#[tauri::command]
+fn ready(window: WebviewWindow) {
+    static READY: OnceLock<()> = OnceLock::new();
+    if READY.set(()).is_err() {
+        open(&window);
+        return;
+    }
+    log("ready");
+    if flag("--blur") {
+        let kind: i32 = 3;
+        let hr =
+            unsafe { DwmSetWindowAttribute(handle(&window), 38, (&kind as *const i32).cast(), 4) };
+        log(&format!("backdrop_hr={hr}"));
+    }
+    let a = window.clone();
+    std::thread::spawn(move || shortcuts(a));
+    let b = window.clone();
+    std::thread::spawn(move || controller(b));
+    open(&window);
+    if flag("--verify") {
+        std::thread::spawn(move || {
+            for ms in [3200, 8500, 700, 400, 700, 400, 700] {
+                std::thread::sleep(Duration::from_millis(ms));
+                toggle(&window);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            window.app_handle().exit(0);
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mapping() {
+        for (mask, key) in [
+            (1, "ArrowUp"),
+            (2, "ArrowDown"),
+            (4, "ArrowLeft"),
+            (8, "ArrowRight"),
+            (256, "PageUp"),
+            (512, "PageDown"),
+            (4096, "Enter"),
+            (8192, "Escape"),
+            (16384, "x"),
+            (32768, "y"),
+            (4097, "ArrowUp"),
+            (0, ""),
+        ] {
+            assert_eq!(
+                direction(XINPUT_GAMEPAD {
+                    wButtons: mask,
+                    ..Default::default()
+                }),
+                key
+            );
+        }
+    }
+}
+fn main() {
+    START.set(Instant::now()).unwrap();
+    log("starting");
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if !foreground.is_null() && IsWindowVisible(foreground) != 0 {
+            *PREV.lock().unwrap() = (foreground as usize, pid(foreground));
+        }
+    }
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            ready,
+            frame,
+            conceal,
+            quit,
+            desktop::session,
+            desktop::act,
+            desktop::mixer,
+            desktop::change_volume,
+            desktop::microphone,
+            desktop::playback,
+            desktop::launch,
+            desktop::set_side
+        ])
+        .run(tauri::generate_context!())
+        .expect("Tauri runtime");
+}

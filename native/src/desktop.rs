@@ -1,0 +1,282 @@
+use super::*;
+use game_session_overlay::{audio, media, targets};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU32, Ordering};
+pub static GENERATION: AtomicU32 = AtomicU32::new(0);
+pub fn invalidate() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+fn permitted(token: u32) -> bool {
+    !flag("--demo") && GENERATION.load(Ordering::SeqCst) == token
+}
+async fn worker<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|_| "Windows worker stopped".to_owned())?
+}
+#[derive(Serialize)]
+pub struct Session {
+    generation: u32,
+    demo: bool,
+    windows: Vec<targets::Target>,
+    foreground: Option<String>,
+    elevated: Option<bool>,
+    controller: Option<String>,
+}
+fn battery() -> Option<String> {
+    for i in 0..4 {
+        let mut info = XINPUT_BATTERY_INFORMATION::default();
+        if unsafe { XInputGetBatteryInformation(i, BATTERY_DEVTYPE_GAMEPAD, &mut info) } == 0
+            && info.BatteryType != BATTERY_TYPE_DISCONNECTED
+        {
+            return Some(
+                match info.BatteryType {
+                    BATTERY_TYPE_WIRED => "Wired",
+                    BATTERY_TYPE_UNKNOWN => "Unknown",
+                    _ => match info.BatteryLevel {
+                        0 => "Empty",
+                        1 => "Low",
+                        2 => "Medium",
+                        3 => "Full",
+                        _ => "Unknown",
+                    },
+                }
+                .into(),
+            );
+        }
+    }
+    None
+}
+#[tauri::command]
+pub async fn session() -> Result<Session, String> {
+    let generation = GENERATION.load(Ordering::SeqCst);
+    let (handle, pid) = *PREV.lock().unwrap();
+    worker(move || {
+        let demo = flag("--demo");
+        let windows = if demo { vec![] } else { targets::discover()? };
+        let foreground = windows
+            .iter()
+            .find(|t| t.identity.handle() == handle && t.identity.process_id() == pid)
+            .map(|t| t.id.clone());
+        Ok(Session {
+            generation,
+            demo,
+            windows,
+            foreground,
+            elevated: targets::own_elevation(),
+            controller: battery(),
+        })
+    })
+    .await
+}
+#[tauri::command]
+pub async fn mixer() -> Result<audio::Mixer, String> {
+    worker(|| audio::snapshot().map_err(|e| e.to_string())).await
+}
+#[tauri::command]
+pub async fn change_volume(
+    id: String,
+    change: audio::Change,
+    token: u32,
+) -> Result<audio::Channel, String> {
+    worker(move || {
+        audio::set(&id, change, || permitted(token))
+            .map_err(|_| "The audio session changed or is unavailable.".into())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn microphone(id: String, muted: bool, token: u32) -> Result<audio::Microphone, String> {
+    worker(move || {
+        audio::set_mic(&id, muted, || permitted(token))
+            .map_err(|_| "The microphone changed or is unavailable.".into())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn playback(
+    request: Option<(String, media::Transport)>,
+    token: u32,
+) -> Result<media::Media, String> {
+    worker(move || {
+        media::session(request, || permitted(token)).map_err(|_| "No current media session.".into())
+    })
+    .await
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Operation {
+    Focus,
+    Minimize,
+    Maximize,
+    Restore,
+    Pin,
+    Unpin,
+    Close,
+}
+#[tauri::command]
+pub async fn act(
+    window: WebviewWindow,
+    id: String,
+    op: Operation,
+    token: u32,
+) -> Result<(), String> {
+    let focus = matches!(op, Operation::Focus);
+    let target = worker(move || {
+        let t = targets::discover()?
+            .into_iter()
+            .find(|w| w.id == id)
+            .ok_or("Window no longer available.")?;
+        let h = t.identity.handle() as *mut _;
+        if !t.identity.current() || !permitted(token) {
+            return Err("Session changed.".into());
+        }
+        unsafe {
+            match op {
+                Operation::Close => {
+                    if PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
+                        return Err("Close request denied.".into());
+                    }
+                }
+                Operation::Pin | Operation::Unpin => {
+                    if SetWindowPos(
+                        h,
+                        if matches!(op, Operation::Pin) {
+                            HWND_TOPMOST
+                        } else {
+                            HWND_NOTOPMOST
+                        },
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    ) == 0
+                    {
+                        return Err("Window order unavailable.".into());
+                    }
+                }
+                _ => {
+                    let state = match op {
+                        Operation::Minimize => SW_SHOWMINNOACTIVE,
+                        Operation::Maximize => SW_MAXIMIZE,
+                        Operation::Focus if !t.minimized => SW_SHOWNA,
+                        _ => SW_RESTORE,
+                    };
+                    if ShowWindowAsync(h, state) == 0 {
+                        return Err("Window request denied.".into());
+                    }
+                }
+            }
+        }
+        Ok(t.identity)
+    })
+    .await?;
+    if focus && target.current() && permitted(token) {
+        window
+            .clone()
+            .run_on_main_thread(move || {
+                if permitted(token) && target.current() {
+                    *PREV.lock().unwrap() = (target.handle(), target.process_id());
+                    conceal(window);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
+    let screen = window
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or("Monitor unavailable")?;
+    let bounds = screen.size();
+    let origin = screen.position();
+    let width = window.outer_size().map_err(|e| e.to_string())?.width as i32;
+    let margin = bounds.width as i32 / 50;
+    let x = if right {
+        origin.x + bounds.width as i32 - width - margin
+    } else {
+        origin.x + margin
+    };
+    window
+        .set_position(tauri::PhysicalPosition::new(
+            x,
+            origin.y + bounds.height as i32 / 40,
+        ))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn launch(action: String, token: u32) -> Result<(), String> {
+    worker(move || {
+        let uri = match action.as_str() {
+            "Steam" => "steam://open/bigpicture",
+            "Playnite" => {
+                if targets::own_elevation() != Some(false) {
+                    return Err("Launch Playnite from a standard session.".into());
+                }
+                let exe = ["LOCALAPPDATA", "ProgramFiles"]
+                    .into_iter()
+                    .filter_map(env::var_os)
+                    .map(|dir| {
+                        std::path::PathBuf::from(dir)
+                            .join("Playnite")
+                            .join("Playnite.FullscreenApp.exe")
+                    })
+                    .find(|path| path.is_absolute() && path.is_file())
+                    .ok_or("Playnite installation not found.")?;
+                if !permitted(token) {
+                    return Err("Session changed.".into());
+                }
+                std::process::Command::new(exe)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            "Sound settings" => "ms-settings:sound",
+            "Screenshot" => "ms-screenclip:",
+            "Keyboard" => "osk.exe",
+            _ => return Err("Unknown action".to_owned()),
+        };
+        let mut target = uri.to_owned();
+        if action == "Keyboard" {
+            let mut buffer = [0u16; 512];
+            let len = unsafe {
+                windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+                    buffer.as_mut_ptr(),
+                    buffer.len() as _,
+                )
+            };
+            if len == 0 || len as usize >= buffer.len() {
+                return Err("System directory unavailable".into());
+            }
+            target = format!(
+                "{}\\osk.exe",
+                String::from_utf16_lossy(&buffer[..len as usize])
+            );
+        }
+        let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
+        if !permitted(token) {
+            return Err("Session changed".into());
+        }
+        let result = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                null_mut(),
+                std::ptr::null(),
+                wide.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as usize <= 32 {
+            return Err(format!("{action} is unavailable."));
+        }
+        Ok(())
+    })
+    .await
+}
