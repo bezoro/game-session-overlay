@@ -213,7 +213,16 @@
             loading = false;
         }
     }
-    async function show(token = 0) {
+    let windowFocused = $state(document.hasFocus());
+    $effect(() => {
+        const hide = pad && !hidden && windowFocused;
+        document.documentElement.classList.toggle("padCursor", hide);
+        if (native) invoke("controller_cursor", { hide }).catch(notify);
+    });
+    async function show(token = 0, fromPad = false) {
+        pad = fromPad;
+        pointer = false;
+        windowFocused = document.hasFocus();
         hidden = false;
         const opening = ++epoch;
         loading = false;
@@ -449,13 +458,65 @@
     let current = $derived(
         tab === 1 && !page ? list.find((t) => t.id === activeId) : undefined,
     );
+    let volumeId = $state<string | undefined>();
+    const volumeChannel = $derived(
+        mixer.channels.find((c) => c.id === volumeId),
+    );
+    let triggerTimer: number | undefined;
+    let pressure = 0;
+    function stopPressure() {
+        clearTimeout(triggerTimer);
+        pressure = 0;
+    }
+    function changeVolume(step: number) {
+        const c = volumeChannel ?? (current && channel(current));
+        if (!c) return;
+        const percent = Math.max(0, Math.min(100, c.percent + step));
+        if (percent !== c.percent) adjust(c, { percent });
+    }
+    function nativePressure(value: number) {
+        if (!value || hidden || !document.hasFocus() || popup.open || picker) {
+            stopPressure();
+            return;
+        }
+        const c = volumeChannel ?? (current && channel(current));
+        if (!c || !main.contains(document.activeElement)) return;
+        pad = true;
+        pointer = false;
+        const continuing = Math.sign(value) === Math.sign(pressure);
+        pressure = value;
+        if (continuing) return;
+        clearTimeout(triggerTimer);
+        const opening = epoch;
+        function step(first = false) {
+            const selected = volumeChannel ?? (current && channel(current));
+            if (
+                !pressure ||
+                opening !== epoch ||
+                hidden ||
+                !document.hasFocus() ||
+                selected?.id !== c?.id
+            ) {
+                stopPressure();
+                return;
+            }
+            changeVolume(Math.sign(pressure));
+            triggerTimer = window.setTimeout(
+                step,
+                first ? 260 : 190 - 16 * Math.abs(pressure),
+            );
+        }
+        step(true);
+    }
     function focusChanged(e: FocusEvent) {
+        stopPressure();
         const t = e.target as HTMLElement;
         if (t.closest("footer")) return;
+        volumeId = t.closest<HTMLElement>(".volume")?.dataset.channel;
         if (main?.contains(t)) lastMain = t;
         activeId = t.closest<HTMLElement>("[data-id]")?.dataset.id ?? "";
     }
-    function input(key: string) {
+    function input(key: string, fromPad = false) {
         if (hidden) {
             if (!native) show();
             return;
@@ -501,6 +562,19 @@
             else if (session.steam) act(game, "steam");
         }
         if (!key.startsWith("Arrow")) return;
+        if (fromPad && (key === "ArrowLeft" || key === "ArrowRight")) {
+            const strip = focused.closest(".strip");
+            if (strip) {
+                const row = Array.from(
+                    strip.querySelectorAll<HTMLElement>(
+                        "button:not(:disabled)",
+                    ),
+                );
+                const idx = volume ? 0 : row.indexOf(focused);
+                row[idx + (key === "ArrowRight" ? 1 : -1)]?.focus();
+            } else move(document.querySelector("article")!, key);
+            return;
+        }
         if (tab === 1 && !page && main.contains(focused)) {
             if (key === "ArrowLeft" || key === "ArrowRight") {
                 const c = current && channel(current);
@@ -540,9 +614,10 @@
         move(document.querySelector("article")!, key);
     }
     function keydown(e: KeyboardEvent) {
+        cancelPad();
+        pad = false;
         if (e.altKey || e.metaKey || e.ctrlKey) return;
         pointer = false;
-        pad = false;
         if (e.key === "F8" && native) {
             desktop.exit();
             return;
@@ -557,31 +632,65 @@
             if (!e.repeat || e.key.startsWith("Arrow")) input(e.key);
         }
     }
-    function controller(key: string) {
+    let onRelease: (() => void) | undefined;
+    function cancelPad() {
+        stopPressure();
         clearTimeout(repeat);
-        if (!key || !document.hasFocus()) return;
+        onRelease = undefined;
+    }
+    function controller(key: string | null) {
+        const pendingRelease = onRelease;
+        cancelPad();
+        if (key === null || hidden || !document.hasFocus()) return;
+        if (key === "") {
+            pendingRelease?.();
+            return;
+        }
+        if (
+            key === "Enter" ||
+            key === "Escape" ||
+            (key === "y" && tab === 0 && !page)
+        ) {
+            pointer = false;
+            pad = true;
+            const element = document.activeElement;
+            const opening = epoch,
+                route = page,
+                section = tab,
+                dialog = popup.open,
+                menu = picker;
+            const targetId = game?.id;
+            onRelease = () => {
+                if (
+                    opening !== epoch ||
+                    route !== page ||
+                    section !== tab ||
+                    dialog !== popup.open ||
+                    menu !== picker ||
+                    element !== document.activeElement ||
+                    !element?.isConnected ||
+                    targetId !== game?.id
+                )
+                    return;
+                input(key, true);
+            };
+            return;
+        }
         const started = performance.now();
-        function run() {
+        function run(key: string) {
             if (hidden || !document.hasFocus()) return;
             pointer = false;
             pad = true;
-            input(key);
+            input(key, true);
             if (key.startsWith("Arrow")) {
                 const time = performance.now() - started;
-                const slider =
-                    (current || document.activeElement?.closest(".volume")) &&
-                    ["ArrowLeft", "ArrowRight"].includes(key);
                 repeat = window.setTimeout(
-                    run,
-                    time < 45
-                        ? 290
-                        : slider
-                          ? Math.max(24, 150 - time * 0.078)
-                          : 145,
+                    () => run(key),
+                    time < 45 ? 290 : 145,
                 );
             }
         }
-        run();
+        run(key);
     }
     onMount(() => {
         const time = () =>
@@ -590,7 +699,11 @@
                 minute: "2-digit",
             }));
         time();
-        Object.assign(window, { nativeShow: show, nativeKey: controller });
+        Object.assign(window, {
+            nativeShow: show,
+            nativeKey: controller,
+            nativePressure,
+        });
         if (native) invoke("ready", { placement }).catch(notify);
         else show();
         const interval = setInterval(() => {
@@ -599,6 +712,7 @@
                 refresh();
         }, 3000);
         return () => {
+            stopPressure();
             clearInterval(interval);
             clearTimeout(repeat);
         };
@@ -606,16 +720,25 @@
 </script>
 
 <svelte:window
-    onblur={() => clearTimeout(repeat)}
+    onblur={() => {
+        cancelPad();
+        windowFocused = false;
+    }}
+    onfocus={() => (windowFocused = true)}
+    onpointermove={(e) => {
+        if (e.movementX || e.movementY) pad = false;
+    }}
+    onwheel={() => (pad = false)}
     onkeydown={keydown}
     onfocusin={focusChanged}
     onpointerdown={(e) => {
+        cancelPad();
         pad = false;
         pointer = true;
         if (!(e.target as Element).closest(".profile,.menu")) picker = false;
     }}
 />
-{#snippet hint(key: string)}<kbd>
+{#snippet hint(key: string)}<kbd class:trigger={key === "LT" || key === "RT"}>
         {pad ? key : (names[key] ?? key)}
     </kbd>{/snippet}
 {#snippet shield(value: boolean | null)}
@@ -1115,25 +1238,49 @@
         {/key}
     </main>
     <footer>
-        <button
-            onclick={() => {
-                if (current) act(current, "focus");
-                else
-                    (lastMain?.isConnected
-                        ? lastMain
-                        : items(main)[0]
-                    )?.click();
-            }}
-        >
-            {@render hint("A")}{current ? "Switch" : "Select"}
-        </button>
-        {#if current}<button onclick={() => input("x")}>
-                {@render hint("X")}Options
-            </button>{#if channel(current)}<button onclick={() => input("y")}>
-                    {@render hint("Y")}{channel(current)?.muted
-                        ? "Unmute"
-                        : "Mute"}
-                </button>{/if}{/if}
+        {#if pad && volumeChannel && !picker}
+            <button
+                onclick={() =>
+                    volumeChannel &&
+                    adjust(volumeChannel, { muted: !volumeChannel.muted })}
+            >
+                {@render hint("A")}{volumeChannel.muted ? "Unmute" : "Mute"}
+            </button>
+            <button
+                aria-label="Decrease volume"
+                onclick={() => changeVolume(-1)}
+            >
+                {@render hint("LT")} −
+            </button>
+            <button
+                aria-label="Increase volume"
+                onclick={() => changeVolume(1)}
+            >
+                {@render hint("RT")} +
+            </button>
+        {:else}
+            <button
+                onclick={() => {
+                    if (current) act(current, "focus");
+                    else
+                        (lastMain?.isConnected
+                            ? lastMain
+                            : items(main)[0]
+                        )?.click();
+                }}
+            >
+                {@render hint("A")}{current ? "Switch" : "Select"}
+            </button>
+            {#if current}<button onclick={() => input("x")}>
+                    {@render hint("X")}Options
+                </button>{#if channel(current)}<button
+                        onclick={() => input("y")}
+                    >
+                        {@render hint("Y")}{channel(current)?.muted
+                            ? "Unmute"
+                            : "Mute"}
+                    </button>{/if}{/if}
+        {/if}
         <button onclick={() => back()}>
             {@render hint("B")}{tab || page ? "Back" : "Hide"}
         </button>

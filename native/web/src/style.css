@@ -622,3 +622,12 @@ dialog::backdrop {
 .meter i:last-child {
     height: 73%;
 }
+
+html.padCursor,
+html.padCursor * {
+    cursor: none !important;
+}
+.pad footer > button kbd.trigger {
+    border-radius: 0.4em 0.4em 0.7em 0.7em;
+    min-width: 2.25em;
+}

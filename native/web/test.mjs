@@ -113,25 +113,60 @@ try {
     await p.clock.pauseAt(new Date(+clock + 1000));
     const pad = (direction) =>
         p.evaluate((k) => window.nativeKey(k), direction);
-    await pad("ArrowRight");
+    const trigger = (value) =>
+        p.evaluate((v) => window.nativePressure(v), value);
+    await trigger(1);
     assert.equal(await level(), start + 1);
+    assert.equal(await p.locator("footer .trigger").count(), 2);
+    assert.equal(
+        await slider.evaluate((el) => getComputedStyle(el).cursor),
+        "none",
+    );
     await p.clock.runFor(800);
     const slow = await level();
+    await trigger(10);
     await p.clock.runFor(800);
     const fast = await level();
     assert(fast - slow > slow - start && slow > start + 1);
-    await pad("");
+    await trigger(0);
     await p.clock.runFor(500);
     assert.equal(await level(), fast);
-    await pad("ArrowLeft");
-    await pad("");
+    await trigger(-5);
+    await trigger(0);
     assert.equal(await level(), fast - 1);
 
+    const tap = async (key) => {
+        await pad(key);
+        await pad("");
+    };
+    await tap("ArrowRight");
+    assert.equal(
+        await p.locator(":focus").getAttribute("aria-label"),
+        "Microphone",
+    );
+    await tap("ArrowRight");
+    assert.equal(
+        await p.locator(":focus").getAttribute("aria-label"),
+        "Sound settings",
+    );
+    await tap("ArrowLeft");
+    await tap("ArrowLeft");
+    assert.equal(await p.locator(".volume :focus").count(), 1);
+    assert.equal(await level(), fast - 1);
+    await p.mouse.move(15, 15);
+    assert.notEqual(
+        await slider.evaluate((el) => getComputedStyle(el).cursor),
+        "none",
+    );
     await slider.focus();
-    await pad("ArrowRight");
-    await pad("");
+    await key("ArrowRight");
     assert.equal(await level(), fast);
     const beforeMute = await slider.getAttribute("aria-valuetext");
+    await pad("Enter");
+    assert.equal(await slider.getAttribute("aria-valuetext"), beforeMute);
+    await pad(null);
+    await pad("");
+    assert.equal(await slider.getAttribute("aria-valuetext"), beforeMute);
     await pad("Enter");
     await pad("");
     assert.notEqual(await slider.getAttribute("aria-valuetext"), beforeMute);
@@ -140,12 +175,24 @@ try {
     await pad("");
     await p.getByRole("slider", { name: "App volume" }).waitFor();
     assert(await p.locator(".speaker:focus").count());
-    await pad("ArrowLeft");
-    await pad("");
+    await trigger(-5);
+    await trigger(0);
     assert.equal(await level(), fast - 1);
     await pad("ArrowDown");
     await pad("");
     assert.equal(await p.locator(".volume :focus").count(), 0);
+    await pad("Escape");
+    await pad("");
+    await p.locator(".hero").waitFor();
+    await pad("Escape");
+    await p.clock.runFor(1800);
+    assert.equal(await p.locator("article.hidden").count(), 0);
+    await pad(null);
+    await pad("");
+    assert.equal(await p.locator("article.hidden").count(), 0);
+    await pad("Escape");
+    await pad("");
+    assert.equal(await p.locator("article.hidden").count(), 1);
     const live = await browser.newPage();
     live.setDefaultTimeout(2200);
     live.on("pageerror", (e) => errors.push(e.message));

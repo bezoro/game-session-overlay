@@ -16,7 +16,12 @@
     } = $props();
 </script>
 
-<div class="volume" class:compact class:muted={channel.muted}>
+<div
+    data-channel={channel.id}
+    class="volume"
+    class:compact
+    class:muted={channel.muted}
+>
     <button
         class="speaker"
         aria-label={channel.muted ? "Unmute " + label : "Mute " + label}

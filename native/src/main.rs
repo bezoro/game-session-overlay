@@ -95,7 +95,14 @@ fn guide_display(placement: Placement) {
     *PLACEMENT.lock().unwrap() = placement;
 }
 
-fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool) {
+#[tauri::command]
+fn controller_cursor(window: WebviewWindow, hide: bool) {
+    let active = unsafe {
+        GetForegroundWindow() == handle(&window) && IsWindowVisible(handle(&window)) != 0
+    };
+    let _ = window.set_cursor_visible(!(hide && active));
+}
+fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad: bool) {
     if focus::closing() {
         return;
     }
@@ -158,13 +165,14 @@ fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool) {
     }
     let _ = w.set_focus();
     let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    let _ = w.eval(format!("window.nativeShow({generation})"));
+    let _ = w.eval(format!("window.nativeShow({generation},{from_pad})"));
 }
 #[tauri::command]
 fn conceal(window: WebviewWindow) {
     focus::dismiss(window)
 }
 fn finish_hide(window: WebviewWindow) {
+    let _ = window.set_cursor_visible(true);
     let h = handle(&window);
     let previous = PREV.lock().unwrap().take();
     let target = previous.map_or(0, Identity::handle);
@@ -217,13 +225,13 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool) {
+fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad: bool) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
             conceal(window)
         } else {
-            open(&window, preferred, primary)
+            open(&window, preferred, primary, from_pad)
         }
     });
 }
@@ -243,7 +251,7 @@ fn shortcuts(w: WebviewWindow) {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w, None, false)
+                    toggle(&w, None, false, false)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -279,6 +287,32 @@ fn direction(g: XINPUT_GAMEPAD) -> &'static str {
         ""
     }
 }
+// Report pressure in ten bands. A lower release threshold prevents
+// jitter near the first band from generating repeated single taps.
+fn pressure(left: u8, right: u8, previous: i32) -> i32 {
+    let band = |value: u8, held: bool| {
+        if value < if held { 20 } else { 30 } {
+            0
+        } else {
+            1 + (i32::from(value).saturating_sub(30).max(0) * 9 / 225)
+        }
+    };
+    match (band(left, previous < 0), band(right, previous > 0)) {
+        (0, r) => r,
+        (l, 0) => -l,
+        _ => 0,
+    }
+}
+#[test]
+fn analog_trigger_bands() {
+    assert_eq!(pressure(29, 0, 0), 0);
+    assert_eq!(pressure(30, 0, 0), -1);
+    assert_eq!(pressure(25, 0, -1), -1);
+    assert_eq!(pressure(19, 0, -1), 0);
+    assert_eq!(pressure(0, 255, 0), 10);
+    assert_eq!(pressure(255, 255, 10), 0);
+}
+
 fn controller(w: WebviewWindow) {
     unsafe {
         let h = handle(&w);
@@ -291,6 +325,8 @@ fn controller(w: WebviewWindow) {
         };
         let read: Input = ext.unwrap_or(XInputGetState);
         let mut last = "";
+        let mut trigger = 0;
+        let mut trigger_ready = false;
         let mut held = false;
         let mut last_display = None;
         let mut connected = None;
@@ -298,9 +334,14 @@ fn controller(w: WebviewWindow) {
         loop {
             let active = focus::accepts_input(h);
             if !active && !guide {
+                trigger_ready = false;
+                if trigger != 0 {
+                    trigger = 0;
+                    let _ = w.eval("window.nativePressure(0)");
+                }
                 armed = false;
                 if !last.is_empty() {
-                    let _ = w.eval("window.nativeKey(\"\")");
+                    let _ = w.eval("window.nativeKey(null)");
                     last = "";
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -309,6 +350,13 @@ fn controller(w: WebviewWindow) {
             let mut input = XINPUT_STATE::default();
             let found = (0..4).find(|&i| read(i, &mut input) == 0);
             if connected != Some(found) {
+                trigger_ready = false;
+                armed = false;
+                held = false;
+                if !last.is_empty() {
+                    let _ = w.eval("window.nativeKey(null)");
+                    last = "";
+                }
                 log(&format!("xinput={:?} guide_api={}", found, ext.is_some()));
                 connected = Some(found)
             }
@@ -321,7 +369,7 @@ fn controller(w: WebviewWindow) {
                     } else {
                         None
                     };
-                toggle(&w, preferred, matches!(placement, Placement::Primary))
+                toggle(&w, preferred, matches!(placement, Placement::Primary), true)
             }
             held = down;
             let k = if found.is_some() {
@@ -329,14 +377,35 @@ fn controller(w: WebviewWindow) {
             } else {
                 ""
             };
-            if !active || found.is_none() {
+            if !active || found.is_none() || down {
                 armed = false
             } else if k.is_empty() {
                 armed = true
             }
+            let left = input.Gamepad.bLeftTrigger;
+            let right = input.Gamepad.bRightTrigger;
+            if !armed || !k.is_empty() || (left >= 30 && right >= 30) {
+                trigger_ready = false;
+            } else if left < 20 && right < 20 {
+                trigger_ready = true;
+            }
+            let next = if trigger_ready {
+                pressure(left, right, trigger)
+            } else {
+                0
+            };
+            if next != trigger {
+                trigger = next;
+                let _ = w.eval(format!("window.nativePressure({trigger})"));
+            }
             let key = if armed { k } else { "" };
             if key != last {
-                let _ = w.eval(format!("window.nativeKey('{key}')"));
+                // Only a neutral sample from the same live pad counts as release.
+                if armed {
+                    let _ = w.eval(format!("window.nativeKey('{key}')"));
+                } else {
+                    let _ = w.eval("window.nativeKey(null)");
+                }
                 last = key;
             }
             std::thread::sleep(Duration::from_millis(if active && found.is_some() {
@@ -354,7 +423,7 @@ fn ready(window: WebviewWindow, placement: Placement) {
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window, None, false);
+        open(&window, None, false, false);
         return;
     }
     log("ready");
@@ -369,13 +438,13 @@ fn ready(window: WebviewWindow, placement: Placement) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if !flag("--startup") {
-        open(&window, None, false);
+        open(&window, None, false, false);
     }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window, None, false);
+                toggle(&window, None, false, false);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);
@@ -424,6 +493,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ready,
             guide_display,
+            controller_cursor,
             frame,
             conceal,
             quit,
