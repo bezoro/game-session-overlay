@@ -1,0 +1,215 @@
+use serde::Serialize;
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM},
+    Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
+    Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
+    System::Threading::*,
+    UI::WindowsAndMessaging::*,
+};
+
+/// Owned process or token handle. Window handles are borrowed and never closed here.
+struct Owned(HANDLE);
+impl Drop for Owned {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    hwnd: usize,
+    pid: u32,
+    created: u64,
+    thread: u32,
+}
+
+impl Identity {
+    pub fn key(self) -> String {
+        format!(
+            "{:x}-{}-{:x}-{}",
+            self.hwnd, self.pid, self.created, self.thread
+        )
+    }
+    pub fn process_id(self) -> u32 {
+        self.pid
+    }
+    /// Re-read ownership just before use. This cannot detect a same-thread
+    /// handle reuse in the same process, so never retry a failed operation.
+    pub fn current(self) -> bool {
+        observe(self.hwnd).is_some_and(|target| target.identity == self)
+    }
+    pub fn handle(self) -> usize {
+        self.hwnd
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    #[serde(skip)]
+    pub identity: Identity,
+    pub id: String,
+    pub title: String,
+    pub process: String,
+    pub elevated: Option<bool>,
+    pub minimized: bool,
+    pub maximized: bool,
+    pub pinned: bool,
+}
+
+fn elevation(process: HANDLE) -> Option<bool> {
+    unsafe {
+        let mut raw = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut raw) == 0 {
+            return None;
+        }
+        let token = Owned(raw);
+        let mut data = TOKEN_ELEVATION::default();
+        let mut bytes = 0;
+        (GetTokenInformation(
+            token.0,
+            TokenElevation,
+            (&mut data as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut bytes,
+        ) != 0)
+            .then_some(data.TokenIsElevated != 0)
+    }
+}
+pub fn own_elevation() -> Option<bool> {
+    elevation(unsafe { GetCurrentProcess() })
+}
+
+pub fn observe(handle: usize) -> Option<Target> {
+    let h = handle as HWND;
+    unsafe {
+        if h.is_null() || IsWindowVisible(h) == 0 || GetAncestor(h, GA_ROOT) != h {
+            return None;
+        }
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(h, &mut pid);
+        if thread == 0 || pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if style & WS_EX_APPWINDOW == 0
+            && (style & WS_EX_TOOLWINDOW != 0 || !GetWindow(h, GW_OWNER).is_null())
+        {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast(),
+            4,
+        ) >= 0
+            && cloaked != 0
+        {
+            return None;
+        }
+        let mut caption = [0u16; 1024];
+        let count = GetWindowTextW(h, caption.as_mut_ptr(), caption.len() as i32);
+        if count <= 0 {
+            return None;
+        }
+        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if raw.is_null() {
+            return None;
+        }
+        let process = Owned(raw);
+        let mut created = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        if GetProcessTimes(process.0, &mut created, &mut exit, &mut kernel, &mut user) == 0 {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        if QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) == 0 {
+            return None;
+        }
+        let name = String::from_utf16_lossy(&path[..len as usize]);
+        let identity = Identity {
+            hwnd: handle,
+            pid,
+            thread,
+            created: (created.dwHighDateTime as u64) << 32 | created.dwLowDateTime as u64,
+        };
+        let mut owner = 0;
+        if GetWindowThreadProcessId(h, &mut owner) != thread || owner != pid {
+            return None;
+        }
+        Some(Target {
+            identity,
+            id: identity.key(),
+            title: String::from_utf16_lossy(&caption[..count as usize]),
+            process: name.rsplit('\\').next()?.to_owned(),
+            elevated: elevation(process.0),
+            minimized: IsIconic(h) != 0,
+            maximized: IsZoomed(h) != 0,
+            pinned: style & WS_EX_TOPMOST != 0,
+        })
+    }
+}
+
+/// Returns a fresh z-ordered list. Inaccessible, hidden and untitled windows are omitted.
+pub fn discover() -> Result<Vec<Target>, String> {
+    unsafe extern "system" fn collect(h: HWND, ctx: LPARAM) -> i32 {
+        // EnumWindows invokes this callback synchronously while handles is borrowed.
+        unsafe {
+            (*(ctx as *mut Vec<usize>)).push(h as usize);
+        }
+        1
+    }
+    let mut handles: Vec<usize> = Vec::new();
+    if unsafe { EnumWindows(Some(collect), (&mut handles as *mut Vec<usize>) as LPARAM) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(handles.into_iter().filter_map(observe).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_invalid_windows() {
+        assert!(observe(0).is_none());
+    }
+    #[test]
+    fn stale_identity_is_not_reused() {
+        let t = Identity {
+            hwnd: 42,
+            pid: 2,
+            thread: 3,
+            created: 4,
+        };
+        for other in [
+            Identity { created: 5, ..t },
+            Identity { pid: 5, ..t },
+            Identity { thread: 5, ..t },
+            Identity { hwnd: 5, ..t },
+        ] {
+            assert_ne!(t.key(), other.key());
+        }
+    }
+    #[test]
+    fn desktop_discovery_has_unique_keys() {
+        let items = discover().unwrap();
+        let ids: std::collections::HashSet<_> = items.iter().map(|t| &t.id).collect();
+        assert_eq!(ids.len(), items.len());
+        assert!(items
+            .iter()
+            .all(|t| !t.title.is_empty() && !t.process.contains('\\')));
+        for t in items {
+            assert!(!Identity {
+                created: t.identity.created.wrapping_add(1),
+                ..t.identity
+            }
+            .current())
+        }
+    }
+}
