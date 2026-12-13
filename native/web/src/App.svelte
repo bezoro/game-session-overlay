@@ -673,9 +673,11 @@
         {#if session.controller}<span
                 class="battery"
                 class:danger={["Low", "Empty"].includes(session.controller)}
+                role="img"
+                aria-label={"Controller · " + session.controller}
                 title={session.controller}
             >
-                <Gamepad2 />{session.controller === "Wired"
+                <Gamepad2 />{session.controller === "Battery unavailable"
                     ? ""
                     : session.controller}
             </span>{/if}

@@ -225,6 +225,7 @@ try {
                 if (cmd === "session")
                     return {
                         generation: 11,
+                        controller: "Battery unavailable",
                         foreground: "game",
                         demo: false,
                         steam: window.detected !== false,
@@ -258,6 +259,23 @@ try {
     await steam.keyboard.press("y");
     assert.equal(await steam.evaluate(() => window.sent), null);
     assert.equal(await steam.locator(".store").count(), 0);
+
+    await steam.setViewportSize({ width: 558, height: 964 });
+    await steam.emulateMedia({ reducedMotion: "reduce" });
+    await steam.getByRole("button", { name: "System", exact: true }).click();
+    await steam.mouse.move(0, 0);
+    await steam.locator(".row").filter({ hasText: "XInput" }).waitFor();
+    if (process.env.GSO_PAD_SCREENSHOT)
+        await steam.screenshot({ path: process.env.GSO_PAD_SCREENSHOT });
+    assert.equal((await steam.locator(".battery").textContent()).trim(), "");
+    assert.equal(
+        await steam.locator(".battery").getAttribute("title"),
+        "Battery unavailable",
+    );
+    assert.match(
+        await steam.locator(".row").filter({ hasText: "XInput" }).textContent(),
+        /Battery unavailable/,
+    );
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
