@@ -1,5 +1,7 @@
 # Game Session Overlay for Windows
 
+See the [WPF parity checklist](PARITY.md) for current coverage, known differences and TV acceptance tests.
+
 This work-in-progress host runs alongside the WPF project. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
 
 ```powershell
