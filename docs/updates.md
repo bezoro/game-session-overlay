@@ -47,6 +47,10 @@ Historical tags, including `0.47.1` and stable versions with `+COMMIT`, remain v
 
 `feat` increments MINOR; `fix`, `perf`, `refactor`, `build` and `revert` increment PATCH. `!` or `BREAKING CHANGE:` increments MAJOR. `docs`, `style`, `test`, `ci` and `chore` alone do not create a stable release. The [contributor convention](../CONTRIBUTING.md#commits-and-versions) explains titles and examples.
 
+Validation runs still build and test the installer. Select `upload_package` to keep a downloadable copy of all package files. Reports remain available by default.
+
+Stable and Testing publications retain `windows-package` for 14 days. CI omits the full NuGet package only when the installer ends with the same bytes, verified against the feed's SHA-256. Publication restores the package before invoking Velopack. To restore a downloaded artifact manually, extract it into an empty directory and run `./scripts/transfer-velopack-package.ps1 -ReleasePath <directory>`. Published release assets are unchanged.
+
 A tag reserves the version; CI does not rebuild an existing stable release with different bytes. To retry a failed publication, rerun only **Publish validated update**, reusing the original approved artifact. Previews receive a new NuGet identity on each attempt. A preview requested from an already-reserved stable version uses the next PATCH so the updater still considers it newer.
 
 ## Restore an earlier version
