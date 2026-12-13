@@ -94,8 +94,7 @@ public partial class MainWindow
         {
             if (frames[slot].ReadFailed)
             {
-                BackFromController(slot: null);
-                FeedbackText("Controller input is unavailable. Closing cancelled.");
+                CancelControllerConfirmation("Controller input is unavailable.");
                 return false;
             }
             if (frames[slot].Connected)
@@ -103,12 +102,18 @@ public partial class MainWindow
         }
         if ((closeControllerConnections & ~connections) != 0)
         {
-            BackFromController(slot: null);
-            FeedbackText("Controller disconnected. Closing cancelled.");
+            CancelControllerConfirmation("Controller disconnected.");
             return false;
         }
         closeControllerConnections |= connections;
         return true;
+    }
+
+    private void CancelControllerConfirmation(string reason)
+    {
+        var outcome = CloseTarget is null ? "Administrator mode is still on." : "Closing cancelled.";
+        BackFromController(slot: null);
+        FeedbackText($"{reason} {outcome}");
     }
 
     private void BackFromController(int? slot, bool trustedDismiss = false)

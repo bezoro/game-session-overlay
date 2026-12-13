@@ -354,8 +354,9 @@ public partial class MainWindow
 
         if (Confirming)
         {
+            var standard = CloseTarget is null;
             CancelCloseConfirmation();
-            FeedbackText("Closing cancelled before sending.");
+            FeedbackText(standard ? "Administrator mode is still on." : "Closing cancelled before sending.");
             return;
         }
 
@@ -475,7 +476,7 @@ public partial class MainWindow
             fixedEntry.Item1.Tag = fixedEntry.Item2;
             fixedEntry.Item1.GotKeyboardFocus += (_, _) =>
             {
-                navigation = new(fixedEntry.Item2);
+                navigation = new((string)fixedEntry.Item1.Tag);
                 SaveView();
             };
         }

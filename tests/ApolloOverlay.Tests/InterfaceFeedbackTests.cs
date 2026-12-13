@@ -285,6 +285,10 @@ internal static class InterfaceFeedbackTests
                     Require(!w.Confirming && w.Feedback.Contains("Closing cancelled"), "Lost controller certainty did not abort confirmation");
                     Require(feedback.Cues.SequenceEqual(new[] { FeedbackCue.Cancellation }) && feedback.Sources.Single().Slot is null,
                         "An automatic cancellation vibrated the remaining controller");
+                    Tick(PadButtons.None, connected);
+                    w.ConfirmStandardMode([anchor]);
+                    Tick(PadButtons.None, second);
+                    Require(!w.Confirming && w.Feedback.Contains("Administrator mode is still on."), "Lost controller did not cancel the mode switch");
                 }
 
                 Tick(PadButtons.None, connected);

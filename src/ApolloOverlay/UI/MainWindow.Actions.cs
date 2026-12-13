@@ -94,19 +94,42 @@ public partial class MainWindow
             return;
         }
 
+        ShowConfirmation(target, target.Title);
+    }
+
+    internal void ConfirmStandardMode(IReadOnlyList<WindowRef> games)
+    {
+        if (games.Count == 0)
+            return;
+        ShowConfirmation(null, games.Count == 1 ? games[0].Title : $"{games.Count} elevated apps");
+    }
+
+    private void ShowConfirmation(WindowRef? target, string title)
+    {
+        var standard = target is null;
+        var acceptId = standard ? "confirm-standard" : "confirm-close";
+        var acceptText = standard ? "Switch mode" : "Close window";
         SaveView();
-        view.Open(new(OverlayRoute.Confirmation, target, "confirm-cancel"));
+        view.Open(new(OverlayRoute.Confirmation, target, standard ? acceptId : "confirm-cancel"));
         SyncView();
         closeControllerReleased = false;
         closeControllerConnections = controllerMask;
         entries.Clear();
-        RegisterFixed("confirm-cancel", CancelCloseButton, Back, true, "Keep this window open");
-        RegisterFixed("confirm-close", ConfirmCloseButton, CommitCloseConfirmation, true, "Request closing this window");
+        RegisterFixed("confirm-cancel", CancelCloseButton, Back, true, standard ? "Stay in administrator mode" : "Keep this window open");
+        RegisterFixed(acceptId, ConfirmCloseButton, CommitCloseConfirmation, true, standard ? "Return to standard mode" : "Request closing this window");
+        ConfirmationHeading.Text = standard ? "Return to standard mode?" : "Close this window?";
+        ConfirmationWarning.Text = standard
+            ? "Elevated apps will stay open. You may need Windows approval to open the overlay again."
+            : "Unsaved work may be lost.";
+        ConfirmCloseButton.Content = new IconLabel(this, standard ? "standard-restart" : "confirm-close", acceptText);
+        ConfirmCloseButton.SetResourceReference(ForegroundProperty, standard ? "TextFillColorPrimaryBrush" : "SystemFillColorCriticalBrush");
+        AutomationProperties.SetName(ConfirmCloseButton, acceptText);
+        AutomationProperties.SetName(CancelCloseButton, standard ? "Stay in administrator mode" : "Cancel closing");
         HeaderArea.Visibility = Visibility.Collapsed;
         TabArea.Visibility = Visibility.Collapsed;
-        ConfirmTarget.Text = target.Title;
-        ConfirmTarget.ToolTip = target.Title;
-        AutomationProperties.SetName(ConfirmTarget, target.Title);
+        ConfirmTarget.Text = title;
+        ConfirmTarget.ToolTip = title;
+        AutomationProperties.SetName(ConfirmTarget, title);
         ContentScroll.Visibility = Visibility.Collapsed;
         ConfirmPanel.Visibility = Visibility.Visible;
         ConfirmScroll.ScrollToTop();
@@ -118,7 +141,8 @@ public partial class MainWindow
 
     private void CommitCloseConfirmation()
     {
-        if (CloseTarget is not { } target
+        var target = CloseTarget;
+        if (!Confirming || (target is null && navigation.Id != "confirm-standard")
             || dispatchSource is null
             || dispatchSource == -1 && !CloseKeysReleased()
             || busy || TransitionPending || !ValidateNavigationOwnership())
@@ -134,7 +158,10 @@ public partial class MainWindow
 
         // Remove the confirmation before dispatch so a re-entrant activation cannot send twice.
         CancelCloseConfirmation();
-        OperationTask = RunClose(target);
+        if (target is null)
+            BeginAdministratorRestart(fromTray: false, confirmed: true);
+        else
+            OperationTask = RunClose(target);
     }
 
     private async Task RunClose(WindowRef target)

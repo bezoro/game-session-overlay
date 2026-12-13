@@ -176,6 +176,25 @@ internal static class SessionHubTests
     internal static void SessionTargetRegression(Action<string, Action> test)
     {
         SessionTargetTests.Run(test);
+        test("standard mode confirmation cancels without affecting window close", () =>
+        {
+            var window = Fixture(out var p, out _, out _, out _);
+            try
+            {
+                window.ConfirmStandardMode([]);
+                Check(!window.Confirming, "Unexpected empty warning");
+                window.ConfirmStandardMode([p.A]);
+                Check(window.Confirming && window.SelectedAction == "confirm-standard" && window.CloseTarget is null && window.ConfirmTarget.Text == p.A.Title, "Incorrect standard action");
+                window.Back();
+                Check(!window.Confirming, "Back did not dismiss the warning");
+                window.ConfirmStandardMode([p.A, p.B]);
+                Check(window.ConfirmTarget.Text == "2 elevated apps", "Incorrect elevated count");
+                window.Back();
+                window.Confirm(p.A);
+                Check(window.SelectedAction == "confirm-cancel" && window.CloseTarget == p.A && window.ActionIds.Contains("confirm-close"), "Window close state leaked");
+            }
+            finally { window.Close(); }
+        });
         test("foreground Playnite replaces the ordinary session card and resumes its exact window", () =>
         {
             var window = Fixture(out var platform, out var audio, out _, out _);
@@ -1436,7 +1455,7 @@ internal static class SessionHubTests
                 cases.Add((theme, 572, 940, state, 100, "Left"));
             cases.Add((theme, 360, 480, "dirty-result", 100, "Left"));
             foreach (var (width, height) in new[] { (572, 940), (360, 480) })
-                foreach (var state in new[] { "controller-steam", "controller-admin", "controller-no-steam", "controller-unselected", "keyboard-steam", "mouse-steam", "controller-sheen", "options-sheen" })
+                foreach (var state in new[] { "controller-steam", "controller-admin", "controller-warning", "controller-warning-multiple", "controller-no-steam", "controller-unselected", "keyboard-steam", "mouse-steam", "controller-sheen", "options-sheen" })
                     cases.Add((theme, width, height, state, 100, "Left"));
             foreach (var scale in new[]
             {
@@ -1471,9 +1490,9 @@ internal static class SessionHubTests
             cases.Add(("contrast-palette", 420, 600, state, 100, "Left"));
         if (focused)
             cases = cases.Where(c => c.Theme != "contrast-palette" && c.Scale == 100 && c.Width != 420 && c.State is "home" or "options" or "customize" or "dirty-result"
-                or "controller-steam" or "controller-admin" or "controller-no-steam" or "controller-unselected" or "keyboard-steam" or "mouse-steam" or "controller-sheen" or "options-sheen").ToList();
+                or "controller-steam" or "controller-admin" or "controller-warning" or "controller-warning-multiple" or "controller-no-steam" or "controller-unselected" or "keyboard-steam" or "mouse-steam" or "controller-sheen" or "options-sheen").ToList();
         var metadata = new List<SessionCaptureInfo>();
-        foreach (var item in cases)
+        foreach (var item in cases.OrderBy(c => c.State is "controller-sheen" or "options-sheen"))
         {
             var (theme, width, height, state, scale, side) = item;
             ThemeSupport.ForceForValidation(app, theme == "light");
@@ -1513,9 +1532,9 @@ internal static class SessionHubTests
             TaskCompletionSource<ApplicationAudioChange>? pendingCompletion = null;
             try
             {
-                if (state is "controller-steam" or "controller-admin" or "controller-no-steam" or "controller-unselected" or "keyboard-steam" or "mouse-steam" or "controller-sheen" or "options-sheen")
+                if (state is "controller-steam" or "controller-admin" or "controller-warning" or "controller-warning-multiple" or "controller-no-steam" or "controller-unselected" or "keyboard-steam" or "mouse-steam" or "controller-sheen" or "options-sheen")
                 {
-                    w.StandardModeRowFixture = state == "controller-admin";
+                    w.StandardModeRowFixture = state is "controller-admin" or "controller-warning" or "controller-warning-multiple";
                     p.A = p.A with
                     {
                         Title = "Aster Vale",
@@ -1636,6 +1655,10 @@ internal static class SessionHubTests
                         PanelSide = side
                     });
                 w.RefreshRows();
+                if (state == "controller-warning")
+                    w.ConfirmStandardMode([p.A]);
+                if (state == "controller-warning-multiple")
+                    w.ConfirmStandardMode([p.A, p.B]);
                 if (state == "card-options")
                 {
                     w.OpenOptions(w.Controller.Session.CardTarget!);

@@ -512,6 +512,27 @@ internal static class PremiumInterfaceTests
                 w.Close();
             }
         });
+        ConfirmCase("standard mode requires a fresh A and B preserves the game", () =>
+        {
+            var p = new TestPlatform();
+            var w = WpfTestHost.CreatePreviewWindow(p, TestFocusMode.Synthetic, activateOnShow: true);
+            try
+            {
+                AdmitFixtureWindow(w);
+                CloseFrame(w, 0);
+                w.ConfirmStandardMode([p.Window]);
+                CloseFrame(w, PadButtons.A);
+                Require(w.Confirming, "Initial A accepted the warning");
+                CloseFrame(w, 0);
+                CloseFrame(w, PadButtons.B);
+                Require(!w.Confirming && p.Closes == 0, "B did not cancel safely");
+                w.ConfirmStandardMode([p.Window]);
+                CloseFrame(w, 0);
+                CloseFrame(w, PadButtons.A);
+                Require(!w.Confirming && p.Closes == 0, "Fresh A did not accept safely");
+            }
+            finally { w.Close(); }
+        });
         ConfirmCase("controller opening press and repeat cannot close; a fresh A dispatches once", () =>
         {
             var p = new TestPlatform();
