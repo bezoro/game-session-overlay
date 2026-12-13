@@ -225,12 +225,14 @@ try {
                         microphone: { id: "mic", muted: false },
                     };
                 if (cmd === "playback" && window.delayMixer) {
-                    if (args.request)
+                    if (args.request) {
+                        window.playbackRequest = args.request;
                         return {
                             title: "Paused track",
-                            source: "Player",
+                            session_id: "session-42",
                             playing: false,
                         };
+                    }
                     await new Promise((r) => (window.finishPlayback = r));
                 }
                 if (cmd === "launch" || cmd === "microphone" || args?.request) {
@@ -238,7 +240,7 @@ try {
                     if (cmd === "microphone") return { id: "mic", muted: true };
                     return {
                         title: "Stale track",
-                        source: "Player",
+                        session_id: "session-42",
                         playing: false,
                     };
                 }
@@ -246,7 +248,7 @@ try {
                     return {
                         title: "New track",
                         artist: "Artist",
-                        source: "Player",
+                        session_id: "session-42",
                         playing: true,
                     };
             },
@@ -274,6 +276,7 @@ try {
     });
     await mic.click();
     await live.getByLabel("Play or pause").click();
+    assert.deepEqual(await live.evaluate(() => window.playbackRequest), ["session-42", "pause"]);
     await live.evaluate(() => {
         window.finishPlayback();
         window.finishSnapshot();

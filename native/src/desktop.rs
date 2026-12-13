@@ -147,7 +147,11 @@ pub async fn act(
     token: u32,
 ) -> Result<(), String> {
     let shortcut = matches!(op, Operation::Steam);
-    let focus = matches!(op, Operation::Focus | Operation::Steam);
+    // SW_MAXIMIZE and SW_RESTORE also activate the destination.
+    let focus = matches!(
+        op,
+        Operation::Focus | Operation::Steam | Operation::Maximize | Operation::Restore
+    );
     let owner = handle(&window) as usize;
     let (target, binding) = worker(move || {
         if focus {

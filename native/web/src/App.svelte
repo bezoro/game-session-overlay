@@ -329,13 +329,13 @@
                     t.maximized = op === "maximize";
                 }
                 if (op === "pin" || op === "unpin") t.pinned = op === "pin";
-                if (op === "focus") {
+                if (op === "focus" || op === "maximize" || op === "restore") {
                     hide();
                     return;
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
-                if (op === "focus" || op === "steam") return;
+                if (["focus", "steam", "maximize", "restore"].includes(op)) return;
                 notify(
                     op === "bring"
                         ? "Window is on this display"
@@ -426,7 +426,7 @@
         playbackRevision++;
         try {
             const result = await desktop.media(session.generation, [
-                media.source,
+                media.session_id,
                 cmd,
             ]);
             if (started === epoch) media = result;

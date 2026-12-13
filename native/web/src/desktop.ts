@@ -31,7 +31,7 @@ export interface Mixer {
     microphone: { id: string; muted: boolean } | null;
 }
 export interface Media {
-    source: string;
+    session_id: string;
     title: string;
     artist: string;
     playing: boolean;
@@ -101,7 +101,7 @@ export function fixture() {
         media: {
             title: "Afterglow",
             artist: "Solstice",
-            source: "Spotify",
+            session_id: "demo",
             playing: true,
         },
     };

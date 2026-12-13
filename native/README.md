@@ -26,7 +26,9 @@ Guide considers visible full-screen windows and games in common Steam, Xbox, Epi
 
 The host starts without requesting focus while hidden. Controller navigation requires foreground ownership, a focused WebView and release of the previous window's keyboard focus. For a split focus state in Playnite Fullscreen, a temporary worker uses its own hidden Win32 window to release stale activation and detaches from the launcher input queue. Failed confirmation dismisses the panel. Guide remains available during acquisition.
 
-The host waits for 120 ms of continuous neutral input before requesting an app launch, switching windows or explicitly returning focus. If the controller stays held for three seconds, pending switches are cancelled and dismissal hides without requesting activation. Windows can still activate another window automatically. These checks do not prevent independent background polling by other applications.
+Maximize and Restore activate the selected window and dismiss the panel. Display selection does not change the return target for Back.
+
+The host waits for 120 ms of continuous neutral input from controllers and activation keys (Enter, Escape, Space, X and Y) before requesting an app launch, switching windows or explicitly returning focus. If a button or key stays held for three seconds, pending switches are cancelled and dismissal hides without requesting activation. Windows can still activate another window automatically. These checks do not prevent independent background polling by other applications.
 System > Guide display sets placement per profile. The default is the primary display. Follow game uses the session heuristic. Active window follows foreground focus. Window options > Move to this display moves a restored or borderless window to the overlay monitor without changing game render settings.
 
 ### Steam Overlay

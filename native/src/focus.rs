@@ -181,6 +181,13 @@ impl Release {
     }
 }
 
+fn quiet_keyboard() -> bool {
+    // Include native button activation (Space) and the Steam shortcut (Y).
+    [VK_RETURN, VK_ESCAPE, VK_SPACE, VK_X, VK_Y]
+        .iter()
+        .all(|key| unsafe { GetAsyncKeyState(*key as i32) >= 0 })
+}
+
 fn quiet_controllers() -> bool {
     let mut state = XINPUT_STATE::default();
     (0..4).all(|i| match unsafe { XInputGetState(i, &mut state) } {
@@ -200,9 +207,9 @@ fn wait_for_release(token: u32, owner: Option<usize>) -> bool {
         {
             return false;
         }
-        if release.sample(start.elapsed(), quiet_controllers()) {
+        if release.sample(start.elapsed(), quiet_keyboard() && quiet_controllers()) {
             log(&format!(
-                "controller neutral before handoff wait_ms={}",
+                "input neutral before handoff wait_ms={}",
                 start.elapsed().as_millis()
             ));
             return true;
@@ -216,7 +223,7 @@ pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
     if wait_for_release(token, Some(owner)) {
         Ok(())
     } else {
-        Err("Switch cancelled. Release the controller and try again.".into())
+        Err("Switch cancelled. Release the keys and controller buttons and try again.".into())
     }
 }
 

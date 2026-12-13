@@ -117,16 +117,19 @@ fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad:
     let start = Instant::now();
     let h = handle(w);
     unsafe {
+        let foreground = GetForegroundWindow();
+        *PREV.lock().unwrap() = if !foreground.is_null()
+            && foreground != h
+            && pid(foreground) != std::process::id()
+            && IsWindowVisible(foreground) != 0
+        {
+            observe(foreground as usize).map(|t| t.identity)
+        } else {
+            None
+        };
         let target = preferred
             .filter(|id| id.current())
-            .map_or_else(|| GetForegroundWindow(), |id| id.handle() as *mut _);
-        if target != h
-            && !target.is_null()
-            && pid(target) != std::process::id()
-            && IsWindowVisible(target) != 0
-        {
-            *PREV.lock().unwrap() = observe(target as usize).map(|t| t.identity);
-        }
+            .map_or(foreground, |id| id.handle() as *mut _);
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
         let monitor = if primary || flag("--primary") {
