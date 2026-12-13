@@ -59,10 +59,17 @@ fn take_string(ptr: PWSTR) -> Result<String> {
         Ok(text?)
     }
 }
+fn endpoint_role(flow: EDataFlow) -> ERole {
+    if flow == eCapture {
+        eCommunications
+    } else {
+        eMultimedia
+    }
+}
 fn endpoint(flow: EDataFlow) -> Result<IMMDevice> {
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        devices.GetDefaultAudioEndpoint(flow, eMultimedia)
+        devices.GetDefaultAudioEndpoint(flow, endpoint_role(flow))
     }
 }
 fn channels() -> Result<IAudioSessionEnumerator> {
@@ -129,7 +136,8 @@ pub fn snapshot() -> Result<Mixer> {
 pub fn set_mic(id: &str, muted: bool, allowed: impl Fn() -> bool) -> Result<Microphone> {
     let _apt = Apartment::enter()?;
     let (before, volume) = mic()?;
-    if before.id != id || !allowed() {
+    if before.id != id || unsafe { take_string(endpoint(eCapture)?.GetId()?)? } != id || !allowed()
+    {
         return Err(E_ABORT.into());
     }
     unsafe { volume.SetMute(muted, std::ptr::null())? }
@@ -181,6 +189,11 @@ pub fn set(id: &str, change: Change, allowed: impl Fn() -> bool) -> Result<Chann
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn microphone_uses_the_communications_default_only() {
+        assert_eq!(endpoint_role(eCapture), eCommunications);
+        assert_eq!(endpoint_role(eRender), eMultimedia);
+    }
     #[test]
     fn invalid_level_is_rejected_without_accessing_device() {
         assert_eq!(

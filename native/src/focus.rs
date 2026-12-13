@@ -9,7 +9,18 @@ use windows_sys::Win32::{
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicU32 = AtomicU32::new(0);
 
-pub fn begin() {
+static SESSION_PADS: AtomicU32 = AtomicU32::new(0);
+
+pub fn start_session(opening_pad: Option<u32>) {
+    begin();
+    SESSION_PADS.store(opening_pad.map_or(0, |index| 1 << index), Ordering::Release);
+}
+
+pub fn observe_slot(index: u32) {
+    SESSION_PADS.fetch_or(1 << index, Ordering::AcqRel);
+}
+
+fn begin() {
     READY.store(0, Ordering::Release);
 }
 
@@ -188,26 +199,63 @@ fn quiet_keyboard() -> bool {
         .all(|key| unsafe { GetAsyncKeyState(*key as i32) >= 0 })
 }
 
-fn quiet_controllers() -> bool {
+fn sample_pads(
+    required: &mut u32,
+    mut read: impl FnMut(u32) -> Result<Option<XINPUT_GAMEPAD>, ()>,
+) -> Result<bool, ()> {
+    let mut quiet = true;
+    for index in 0..4 {
+        match read(index)? {
+            Some(pad) => {
+                *required |= 1 << index;
+                quiet &= neutral(pad);
+            }
+            None if *required & (1 << index) != 0 => return Err(()),
+            None => {}
+        }
+    }
+    Ok(quiet)
+}
+
+fn read_pad(index: u32) -> Result<Option<XINPUT_GAMEPAD>, ()> {
     let mut state = XINPUT_STATE::default();
-    (0..4).all(|i| match unsafe { XInputGetState(i, &mut state) } {
-        0 => neutral(state.Gamepad),
-        windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED => true,
-        _ => false,
-    })
+    match unsafe { XInputGetState(index, &mut state) } {
+        0 => Ok(Some(state.Gamepad)),
+        windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED => Ok(None),
+        _ => Err(()),
+    }
+}
+
+#[test]
+fn disconnect_cannot_complete_a_handoff() {
+    let mut required = 0;
+    assert_eq!(sample_pads(&mut required, |_| Ok(None)), Ok(true));
+    assert_eq!(
+        sample_pads(
+            &mut required,
+            |i| Ok((i == 2).then(XINPUT_GAMEPAD::default))
+        ),
+        Ok(true)
+    );
+    assert_eq!(sample_pads(&mut required, |_| Ok(None)), Err(()));
+    assert_eq!(sample_pads(&mut required, |_| Err(())), Err(()));
 }
 
 // Workers only. Never launch or restore an application before this completes.
 fn wait_for_release(token: u32, owner: Option<usize>) -> bool {
     let start = Instant::now();
     let mut release = Release::default();
+    let mut required = SESSION_PADS.load(Ordering::Acquire);
     while start.elapsed() < Duration::from_secs(3) {
         if desktop::GENERATION.load(Ordering::Acquire) != token
             || owner.is_some_and(|h| !focused(h as HWND))
         {
             return false;
         }
-        if release.sample(start.elapsed(), quiet_keyboard() && quiet_controllers()) {
+        let Ok(quiet) = sample_pads(&mut required, read_pad) else {
+            return false;
+        };
+        if release.sample(start.elapsed(), quiet_keyboard() && quiet) {
             log(&format!(
                 "input neutral before handoff wait_ms={}",
                 start.elapsed().as_millis()
@@ -229,12 +277,19 @@ pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
 
 // Never wait on the dispatcher.
 pub fn dismiss(window: WebviewWindow) {
-    dismiss_to(window, None)
+    dismiss_to(window, None, false)
 }
 pub fn dismiss_with_steam(window: WebviewWindow, id: Identity, binding: steam::Shortcut) {
-    dismiss_to(window, Some((id, binding)))
+    dismiss_to(window, Some((id, binding)), false)
 }
-fn dismiss_to(window: WebviewWindow, steam_target: Option<(Identity, steam::Shortcut)>) {
+pub fn exit_after_release(window: WebviewWindow) {
+    dismiss_to(window, None, true)
+}
+fn dismiss_to(
+    window: WebviewWindow,
+    steam_target: Option<(Identity, steam::Shortcut)>,
+    exit: bool,
+) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -249,7 +304,11 @@ fn dismiss_to(window: WebviewWindow, steam_target: Option<(Identity, steam::Shor
                     PREV.lock().unwrap().take();
                     log("release timeout");
                 }
+                let app = window.app_handle().clone();
                 super::finish_hide(window);
+                if exit {
+                    app.exit(0);
+                }
                 if released {
                     if let Some((id, binding)) = steam_target {
                         std::thread::spawn(move || {

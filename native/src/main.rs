@@ -108,11 +108,12 @@ fn controller_cursor(window: WebviewWindow, hide: bool) {
     }
     let _ = window.set_cursor_visible(!(hide && active));
 }
-fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad: bool) {
+fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, opening_pad: Option<u32>) {
     if focus::closing() {
         return;
     }
-    focus::begin();
+    focus::start_session(opening_pad);
+    let from_pad = opening_pad.is_some();
     desktop::invalidate();
     let start = Instant::now();
     let h = handle(w);
@@ -217,8 +218,7 @@ fn finish_hide(window: WebviewWindow) {
 }
 #[tauri::command]
 fn quit(window: WebviewWindow) {
-    finish_hide(window.clone());
-    window.app_handle().exit(0)
+    focus::exit_after_release(window)
 }
 #[tauri::command]
 fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
@@ -235,13 +235,13 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad: bool) {
+fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, opening_pad: Option<u32>) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
             conceal(window)
         } else {
-            open(&window, preferred, primary, from_pad)
+            open(&window, preferred, primary, opening_pad)
         }
     });
 }
@@ -261,7 +261,7 @@ fn shortcuts(w: WebviewWindow) {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w, None, false, false)
+                    toggle(&w, None, false, None)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -323,6 +323,40 @@ fn analog_trigger_bands() {
     assert_eq!(pressure(255, 255, 10), 0);
 }
 
+#[derive(Default)]
+struct GuidePress {
+    released: bool,
+    started: Option<Instant>,
+}
+
+impl GuidePress {
+    fn sample(&mut self, now: Instant, down: bool) -> bool {
+        if down {
+            if self.released {
+                self.started.get_or_insert(now);
+            }
+            return false;
+        }
+        self.released = true;
+        self.started
+            .take()
+            .is_some_and(|start| now.duration_since(start) <= Duration::from_secs(2))
+    }
+}
+
+#[test]
+fn guide_needs_a_fresh_short_press() {
+    let mut press = GuidePress::default();
+    let start = Instant::now();
+    assert!(!press.sample(start, true));
+    assert!(!press.sample(start, false));
+    assert!(!press.sample(start, true));
+    assert!(!press.sample(start + Duration::from_secs(3), false));
+    assert!(!press.sample(start + Duration::from_secs(4), true));
+    assert!(press.sample(start + Duration::from_secs(5), false));
+    assert!(!press.sample(start + Duration::from_secs(5), false));
+}
+
 fn controller(w: WebviewWindow) {
     unsafe {
         let h = handle(&w);
@@ -337,7 +371,7 @@ fn controller(w: WebviewWindow) {
         let mut last = "";
         let mut trigger = 0;
         let mut trigger_ready = false;
-        let mut held = false;
+        let mut press = GuidePress::default();
         let mut last_display = None;
         let mut connected = None;
         let mut armed = false;
@@ -366,7 +400,7 @@ fn controller(w: WebviewWindow) {
             if connected != Some(found) {
                 trigger_ready = false;
                 armed = false;
-                held = false;
+                press = GuidePress::default();
                 if !last.is_empty() {
                     let _ = w.eval("window.nativeKey(null)");
                     last = "";
@@ -375,7 +409,7 @@ fn controller(w: WebviewWindow) {
                 connected = Some(found)
             }
             let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
-            if held && !down && found.is_some() {
+            if found.is_some() && press.sample(Instant::now(), down) {
                 let placement = *PLACEMENT.lock().unwrap();
                 let preferred =
                     if IsWindowVisible(h) == 0 && !matches!(placement, Placement::Active) {
@@ -383,9 +417,14 @@ fn controller(w: WebviewWindow) {
                     } else {
                         None
                     };
-                toggle(&w, preferred, matches!(placement, Placement::Primary), true)
+                toggle(
+                    &w,
+                    preferred,
+                    matches!(placement, Placement::Primary),
+                    found,
+                )
             }
-            held = down;
+
             let k = if found.is_some() {
                 direction(input.Gamepad)
             } else {
@@ -413,6 +452,11 @@ fn controller(w: WebviewWindow) {
                 let _ = w.eval(format!("window.nativePressure({trigger})"));
             }
             let key = if armed { k } else { "" };
+            if active && (!key.is_empty() || next != 0 || down) {
+                if let Some(index) = found {
+                    focus::observe_slot(index);
+                }
+            }
             if key != last {
                 // Only a neutral sample from the same live pad counts as release.
                 if armed {
@@ -437,7 +481,7 @@ fn ready(window: WebviewWindow, placement: Placement) {
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window, None, false, false);
+        open(&window, None, false, None);
         return;
     }
     log("ready");
@@ -452,13 +496,13 @@ fn ready(window: WebviewWindow, placement: Placement) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if !flag("--startup") {
-        open(&window, None, false, false);
+        open(&window, None, false, None);
     }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window, None, false, false);
+                toggle(&window, None, false, None);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);

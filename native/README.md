@@ -30,7 +30,9 @@ The host starts without requesting focus while hidden. Controller navigation req
 
 Maximize and Restore activate the selected window and dismiss the panel. Display selection does not change the return target for Back.
 
-The host waits for 120 ms of continuous neutral input from controllers and activation keys (Enter, Escape, Space, X and Y) before requesting an app launch, switching windows or explicitly returning focus. If a button or key stays held for three seconds, pending switches are cancelled and dismissal hides without requesting activation. Windows can still activate another window automatically. These checks do not prevent independent background polling by other applications.
+Guide requires an initial release and a fresh press lasting at most two seconds. The default communications microphone is independent of the multimedia recording device.
+
+The host waits for 120 ms of continuous neutral input from controllers and activation keys (Enter, Escape, Space, X and Y) before requesting an app launch, switching windows or explicitly returning focus. A missing participating controller cancels the pending switch. If a button or key stays held for three seconds, pending switches are cancelled and dismissal hides without requesting activation. Windows can still activate another window automatically. These checks do not prevent independent background polling by other applications.
 System > Guide display sets placement per profile. The default is the primary display. Follow game uses the session heuristic. Active window follows foreground focus. Window options > Move to this display moves a restored or borderless window to the overlay monitor without changing game render settings.
 
 ### Steam Overlay
