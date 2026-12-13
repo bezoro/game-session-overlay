@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod desktop;
+use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
     fs::OpenOptions,
@@ -18,7 +19,7 @@ use windows_sys::Win32::{
     },
 };
 static START: OnceLock<Instant> = OnceLock::new();
-static PREV: Mutex<(usize, u32)> = Mutex::new((0, 0));
+static PREV: Mutex<Option<Identity>> = Mutex::new(None);
 static OPEN: Mutex<Option<Instant>> = Mutex::new(None);
 fn flag(s: &str) -> bool {
     env::args().any(|a| a == s)
@@ -87,7 +88,7 @@ fn open(w: &WebviewWindow) {
             && pid(target) != std::process::id()
             && IsWindowVisible(target) != 0
         {
-            *PREV.lock().unwrap() = (target as usize, pid(target));
+            *PREV.lock().unwrap() = observe(target as usize).map(|t| t.identity);
         }
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
@@ -126,11 +127,12 @@ fn open(w: &WebviewWindow) {
 fn conceal(window: WebviewWindow) {
     desktop::invalidate();
     let h = handle(&window);
-    let (target, id) = *PREV.lock().unwrap();
+    let previous = PREV.lock().unwrap().take();
+    let target = previous.map_or(0, Identity::handle);
     unsafe {
         let ours = GetForegroundWindow() == h;
         let t = target as *mut _;
-        let valid = ours && id != 0 && pid(t) == id && IsWindowVisible(t) != 0;
+        let valid = ours && previous.is_some_and(Identity::current);
         if valid {
             SetForegroundWindow(t);
         }
@@ -140,7 +142,7 @@ fn conceal(window: WebviewWindow) {
         if valid
             && after != t
             && (after.is_null() || after == h || pid(after) == std::process::id())
-            && pid(t) == id
+            && previous.is_some_and(Identity::current)
         {
             SetForegroundWindow(t);
         }
@@ -150,7 +152,7 @@ fn conceal(window: WebviewWindow) {
             log(&format!(
                 "hidden={} restored={} prior_focus={}",
                 hidden,
-                GetForegroundWindow() as usize == target,
+                target != 0 && GetForegroundWindow() as usize == target,
                 ours
             ));
         });
@@ -358,7 +360,7 @@ fn main() {
     unsafe {
         let foreground = GetForegroundWindow();
         if !foreground.is_null() && IsWindowVisible(foreground) != 0 {
-            *PREV.lock().unwrap() = (foreground as usize, pid(foreground));
+            *PREV.lock().unwrap() = observe(foreground as usize).map(|t| t.identity);
         }
     }
     tauri::Builder::default()

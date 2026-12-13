@@ -52,13 +52,13 @@ fn battery() -> Option<String> {
 #[tauri::command]
 pub async fn session() -> Result<Session, String> {
     let generation = GENERATION.load(Ordering::SeqCst);
-    let (handle, pid) = *PREV.lock().unwrap();
+    let previous = *PREV.lock().unwrap();
     worker(move || {
         let demo = flag("--demo");
         let windows = if demo { vec![] } else { targets::discover()? };
         let foreground = windows
             .iter()
-            .find(|t| t.identity.handle() == handle && t.identity.process_id() == pid)
+            .find(|t| Some(t.identity) == previous)
             .map(|t| t.id.clone());
         Ok(Session {
             generation,
@@ -179,7 +179,7 @@ pub async fn act(
             .clone()
             .run_on_main_thread(move || {
                 if permitted(token) && target.current() {
-                    *PREV.lock().unwrap() = (target.handle(), target.process_id());
+                    *PREV.lock().unwrap() = Some(target);
                     conceal(window);
                 }
             })
