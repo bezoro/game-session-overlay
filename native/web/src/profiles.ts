@@ -1,4 +1,13 @@
+export const shortcuts = [
+    "Playnite",
+    "Steam",
+    "Task View",
+    "Game Bar",
+] as const;
+export type Shortcut = (typeof shortcuts)[number];
 export type Profile = {
+    quick?: Shortcut[];
+    output?: { id: string; name: string; volume: number };
     name: string;
     side: "Left" | "Right";
     placement?: "primary" | "game" | "active" | "priority";
@@ -37,6 +46,18 @@ export function load() {
                                     typeof r?.id === "string" &&
                                     typeof r?.name === "string",
                             ))) &&
+                    (p.quick === undefined ||
+                        (Array.isArray(p.quick) &&
+                            new Set(p.quick).size === p.quick.length &&
+                            p.quick.every((value) =>
+                                shortcuts.includes(value),
+                            ))) &&
+                    (p.output === undefined ||
+                        (typeof p.output?.id === "string" &&
+                            typeof p.output?.name === "string" &&
+                            Number.isInteger(p.output.volume) &&
+                            p.output.volume >= 0 &&
+                            p.output.volume <= 100)) &&
                     typeof p.name === "string" &&
                     ["Left", "Right"].includes(p.side) &&
                     [100, 115, 130, 150].includes(p.scale) &&

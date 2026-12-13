@@ -268,6 +268,12 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
     worker(move || {
         focus::before_switch(token, owner)?;
         let uri = match action.as_str() {
+            "Task View" | "Game Bar" => {
+                let key = if action == "Task View" { VK_TAB } else { VK_G };
+                return shortcuts::send(&[VK_LWIN, key], || {
+                    permitted(token) && unsafe { GetForegroundWindow() as usize == owner }
+                });
+            }
             "Steam" => "steam://open/bigpicture",
             "Playnite" => {
                 if targets::own_elevation() != Some(false) {

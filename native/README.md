@@ -43,3 +43,7 @@ Use Y in Session when the Steam renderer is detected. The host reads the active 
 The Session card prefers a recognized game over its launcher, even if the launcher covers the game. Visible games take precedence over minimized ones. Ties prefer the session window and then window stacking order. Back retains the original focus target.
 
 While a controller owns the focused overlay, the host temporarily moves a stationary pointer on the same display onto the panel margin. This lets the WebView hide the cursor even if it started over the game. Closing the panel, using the keyboard or losing focus restores its saved position only if the pointer has not moved. Mouse movement takes over at the new position. The host does not clip the pointer or replace system cursors.
+
+### Profile actions
+
+Use **System → Edit profile** to name a profile and remember the current game output and its Windows volume. Saving the profile or selecting it does not change audio. **Apply audio** asks for confirmation, switches both game and media defaults and then applies the saved level. Mute is independent. **Quick access** adds, hides and reorders Playnite, Steam Big Picture, Task View and Game Bar per profile. Task View and Game Bar use the corresponding Windows shortcuts.

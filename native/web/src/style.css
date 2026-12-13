@@ -641,3 +641,21 @@ html.padCursor * {
 .priorityRow span { overflow-wrap: anywhere; }
 .priorityRow button { padding: 0; min-height: 2.6em; justify-content: center; }
 .priorityRow button:disabled { opacity: .3; }
+
+.profileName {
+    min-width: 0;
+    width: 58%;
+    font: inherit;
+    border-radius: .5em;
+    border: var(--line);
+    padding: .6em;
+    background: #ffffff10;
+    color: inherit;
+}
+.profileName:focus { outline: .1em solid var(--accent); }
+.row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.profile { min-width: 0; }
+.profile span { overflow: hidden; text-overflow: ellipsis; }
+.menu { max-width: calc(100% - 2em); overflow-wrap: anywhere; }
+.tile { overflow-wrap: anywhere; overflow: hidden; }

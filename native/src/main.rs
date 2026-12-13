@@ -3,6 +3,7 @@ mod cursor;
 mod desktop;
 mod display;
 mod focus;
+mod shortcuts;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
 use std::{

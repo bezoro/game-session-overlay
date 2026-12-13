@@ -50,6 +50,8 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Implementation notes after the audit
 
+- Edit profile now supports names, saved output and master level with explicit confirmation. Quick access supports four actions per profile. Profile undo, game binding and custom Playnite paths still need coverage.
+
 - Guide display now supports an ordered list per profile, including monitor interface paths and named launchers. Verify display identity after a real stream disconnect and reconnect.
 
 - Guide now requires a fresh short press. Slot loss during a pending handoff cancels the explicit switch. The communications capture role is selected and rechecked before mute. Verify the physical split-default and disconnect cases.

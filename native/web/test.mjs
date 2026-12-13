@@ -107,6 +107,23 @@ try {
     );
     await key("Escape");
     await key("Escape");
+    await click("Quick access");
+    await click("Task View");
+    await p.getByLabel("Move Task View up").click();
+    await p.getByLabel("Hide Playnite").click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Task View/,
+    );
+    await click("Restore defaults");
+    await key("Escape");
+    await p.getByRole("button", { name: /Edit profile/ }).click();
+    await p.getByLabel("Profile name").fill("Family TV");
+    await click("Rename");
+    await click("Save current output and volume");
+    await click("Apply audio");
+    await click("Cancel");
+    await key("Escape");
     await click("Delete Desktop");
     await click("Cancel");
     assert.equal(await p.locator(".tile").count(), 2);

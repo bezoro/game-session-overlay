@@ -52,7 +52,7 @@
         type Operation,
         type Transport,
     } from "./desktop";
-    import { load } from "./profiles";
+    import { load, shortcuts, type Shortcut } from "./profiles";
     import { move, focusFirst, items } from "./navigation";
     const tabs = ["Session", "Apps", "System"];
     const names: Record<string, string> = {
@@ -183,8 +183,61 @@
                 notify,
             );
     }
+    let profileName = $state("");
+    let quick = $derived(profile.quick ?? shortcuts.slice(0, 2));
+    function renameProfile() {
+        const name = profileName.trim();
+        if (
+            !name ||
+            profiles.profiles.some(
+                (p) =>
+                    p !== profile &&
+                    p.name.toLowerCase() === name.toLowerCase(),
+            )
+        ) {
+            notify("Choose a unique profile name");
+            return;
+        }
+        profile.name = name;
+        profiles.active = name;
+        save();
+        notify("Profile renamed");
+    }
+    async function editQuick(next: Shortcut[], focusIndex: number) {
+        profile.quick = next;
+        save();
+        await tick();
+        const rows = main.querySelectorAll(".priorityRow");
+        if (!rows.length) await focusFirst();
+        else
+            rows[Math.min(focusIndex, rows.length - 1)]
+                ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+                ?.focus();
+    }
+    function moveQuick(index: number, delta: number) {
+        const items = [...quick];
+        const [item] = items.splice(index, 1);
+        items.splice(index + delta, 0, item);
+        editQuick(items, index + delta);
+    }
+    function rememberAudio() {
+        const device = playbackDevices?.devices.find(
+            (d) => d.id === playbackDevices?.master?.id,
+        );
+        if (
+            !device ||
+            !playbackDevices?.master ||
+            changingOutput ||
+            writing.size
+        )
+            return;
+        profile.output = { ...device, volume: playbackDevices.master.percent };
+        save();
+        notify("Playback settings saved");
+    }
     function choose(name: string) {
         profiles.active = name;
+        profileName = name;
         picker = false;
         save();
         focusFirst();
@@ -263,7 +316,7 @@
         )
             playbackDevices = data;
     }
-    async function chooseOutput(id: string) {
+    async function chooseOutput(id: string, level?: number) {
         const currentDevices = playbackDevices;
         if (!currentDevices || changingOutput || writing.size) return;
         const started = epoch;
@@ -279,6 +332,27 @@
                     id,
                     session.generation,
                 );
+            }
+            if (started !== epoch) return;
+            if (level !== undefined) {
+                if (session.demo) {
+                    if (currentDevices.master)
+                        currentDevices.master.percent = level;
+                } else {
+                    try {
+                        await desktop.master(
+                            id,
+                            { percent: level },
+                            session.generation,
+                        );
+                    } catch {
+                        if (started === epoch)
+                            notify(
+                                "Output switched. Check the Windows volume.",
+                            );
+                        return;
+                    }
+                }
             }
             if (started === epoch) notify("Game and media output updated");
         } catch (error) {
@@ -316,7 +390,7 @@
                 notify("Window no longer available");
             }
             await Promise.all([
-                page === "Audio output" || page === "Advanced mixer"
+                page === "Audio output" || page === "Advanced mixer" || page === "Edit profile"
                     ? readDevices()
                     : undefined,
                 desktop
@@ -419,7 +493,12 @@
         });
         if (t) selected = t.id;
         page = next;
-        if (next === "Audio output" || next === "Advanced mixer") {
+        if (next === "Edit profile") profileName = profile.name;
+        if (
+            next === "Edit profile" ||
+            next === "Audio output" ||
+            next === "Advanced mixer"
+        ) {
             if (!session.demo) playbackDevices = null;
             void readDevices().then(() => {
                 if (page === next && !main.contains(document.activeElement))
@@ -764,6 +843,14 @@
     function keydown(e: KeyboardEvent) {
         cancelPad();
         pad = false;
+        if (
+            e.target instanceof HTMLInputElement &&
+            e.target.type === "text" &&
+            !["Escape", "ArrowDown", "ArrowUp"].includes(e.key)
+        ) {
+            if (e.key === "Enter" && !e.isComposing) renameProfile();
+            return;
+        }
         if (e.altKey || e.metaKey || e.ctrlKey) return;
         pointer = false;
         if (e.key === "F8" && native) {
@@ -935,7 +1022,7 @@
                 if (picker) focusFirst(".menu");
             }}
         >
-            {profile.name}<ChevronDown />
+            <span title={profile.name}>{profile.name}</span><ChevronDown />
         </button>
         {#if picker}<div class="menu">
                 {#each profiles.profiles as p}<button
@@ -1163,6 +1250,121 @@
                             ]}{#if placement === option}<Check />{/if}
                         </button>
                     {/each}
+                {:else if page === "Edit profile"}
+                    <h2>Edit profile</h2>
+                    <h3>Name</h3>
+                    <div class="pair">
+                        <input
+                            class="profileName"
+                            type="text"
+                            aria-label="Profile name"
+                            maxlength="24"
+                            bind:value={profileName}
+                        />
+                        <button onclick={renameProfile}><Check />Rename</button>
+                    </div>
+                    <h3>Playback</h3>
+                    <button class="row" onclick={() => go("Audio output")}>
+                        <Headphones />Audio output<small>
+                            {outputName ?? "Choose"}
+                        </small><ChevronRight />
+                    </button>
+                    <button
+                        class="row"
+                        disabled={!playbackDevices?.master}
+                        onclick={rememberAudio}
+                    >
+                        <Plus />Save current output and volume
+                    </button>
+                    {#if profile.output}
+                        {@const saved = profile.output}
+                        <p>{saved.name} · {saved.volume}%</p>
+                        <div class="pair">
+                            <button
+                                onclick={() =>
+                                    ask(
+                                        "Use " +
+                                            saved.name +
+                                            " at " +
+                                            saved.volume +
+                                            "%?",
+                                        () =>
+                                            chooseOutput(
+                                                saved.id,
+                                                saved.volume,
+                                            ),
+                                    )}
+                            >
+                                Apply audio
+                            </button>
+                            <button
+                                onclick={() => {
+                                    delete profile.output;
+                                    save();
+                                }}
+                            >
+                                Forget audio
+                            </button>
+                        </div>
+                    {/if}
+                    <h3>Layout</h3>
+                    <button class="row" onclick={() => go("Guide display")}>
+                        <Monitor />Guide display<ChevronRight />
+                    </button>
+                    <button class="row" onclick={() => go("Quick access")}>
+                        <SlidersHorizontal />Quick access<ChevronRight />
+                    </button>
+                {:else if page === "Quick access"}
+                    <h2>Quick access</h2>
+                    <p>Choose and reorder shortcuts for {profile.name}.</p>
+                    {#each quick as item, index (item)}
+                        <div class="priorityRow">
+                            <small>{index + 1}</small><span>
+                                {item === "Steam" ? "Steam Big Picture" : item}
+                            </span>
+                            <button
+                                aria-label={"Move " + item + " up"}
+                                disabled={index === 0}
+                                onclick={() => moveQuick(index, -1)}
+                            >
+                                <ArrowUp />
+                            </button>
+                            <button
+                                aria-label={"Move " + item + " down"}
+                                disabled={index === quick.length - 1}
+                                onclick={() => moveQuick(index, 1)}
+                            >
+                                <ArrowDown />
+                            </button>
+                            <button
+                                aria-label={"Hide " + item}
+                                onclick={() =>
+                                    editQuick(
+                                        quick.filter((v) => v !== item),
+                                        index,
+                                    )}
+                            >
+                                <Minus />
+                            </button>
+                        </div>
+                    {:else}<p>No shortcuts selected</p>{/each}
+                    {#each shortcuts.filter((s) => !quick.includes(s)) as item (item)}
+                        <button
+                            class="row"
+                            onclick={() =>
+                                editQuick([...quick, item], quick.length)}
+                        >
+                            <Plus />{item === "Steam"
+                                ? "Steam Big Picture"
+                                : item}
+                        </button>
+                    {/each}
+                    <button
+                        class="row"
+                        onclick={() => editQuick(shortcuts.slice(0, 2), 0)}
+                    >
+                        <RefreshCw />Restore defaults
+                    </button>
                 {:else if page === "Priority list"}
                     <h2>Priority list</h2>
                     <p>
@@ -1351,13 +1553,25 @@
                             <Headphones />
                         </button>
                     </div>
-                    <div class="pair launch separated">
-                        <button onclick={() => launch("Playnite")}>
-                            <Brand name="playnite" />Playnite
-                        </button><button onclick={() => launch("Steam")}>
-                            <Brand name="steam" />Steam<br />Big Picture
-                        </button>
-                    </div>
+                    {#each [quick.slice(0, 2), quick.slice(2)] as group}
+                        {#if group.length}
+                            <div class="pair launch separated">
+                                {#each group as item (item)}
+                                    <button onclick={() => launch(item)}>
+                                        {#if item === "Playnite"}<Brand
+                                                name="playnite"
+                                            />Playnite
+                                        {:else if item === "Steam"}<Brand
+                                                name="steam"
+                                            />Steam<br />Big Picture
+                                        {:else if item === "Task View"}<Monitor
+                                            />Task View
+                                        {:else}<Gamepad2 />Game Bar{/if}
+                                    </button>
+                                {/each}
+                            </div>
+                        {/if}
+                    {/each}
                     <div class="song" class:separated={media !== null}>
                         {#if media}<i class="cover" class:album={session.demo}>
                                 {#if !session.demo}<Music />{/if}
@@ -1478,6 +1692,14 @@
                                 </button>
                             </div>{/each}
                     </div>
+                    <button class="row" onclick={() => go("Edit profile")}>
+                        <Settings />Edit profile<small>
+                            {profile.name}
+                        </small><ChevronRight />
+                    </button>
+                    <button class="row" onclick={() => go("Quick access")}>
+                        <SlidersHorizontal />Quick access<ChevronRight />
+                    </button>
                     <h3>Display</h3>
                     <button class="row" onclick={() => go("Guide display")}>
                         <Monitor />Guide display<small>
