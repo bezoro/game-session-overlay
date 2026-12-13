@@ -21,3 +21,9 @@ Profiles live in WebView storage. The host does not import installed settings. I
 Use --startup --guide to start hidden and open on Guide release. Add --diagnostics to append controller availability, focus and timing events to session.log beside the executable without cycling visibility.
 
 Guide considers visible full-screen windows and games in common Steam, Xbox, Epic and GOG library paths. It favors the active candidate, then library matches, then the last eligible display and full-screen launchers. An ordinary desktop window on another screen does not by itself move the session. This is a heuristic. Other full-screen apps can qualify and custom library paths can be missed. Without a candidate the foreground window determines placement. The keyboard shortcut follows foreground focus. Use --primary to override placement for troubleshooting.
+
+### Controller focus
+
+The host starts without requesting focus while hidden. Controller navigation requires foreground ownership, a focused WebView and release of the previous window's keyboard focus. For a split focus state in Playnite Fullscreen, a temporary worker uses its own hidden Win32 window to release stale activation and detaches from the launcher input queue. Failed confirmation dismisses the panel. Guide remains available during acquisition.
+
+When dismissing the panel, the host checks for two neutral controller readings before explicitly returning focus. After about 1.2 seconds it hides without requesting activation if input remains held. Windows can still activate another window automatically. These checks do not prevent independent background polling by other applications.

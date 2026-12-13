@@ -1,0 +1,221 @@
+use super::*;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    System::Threading::{AttachThreadInput, GetCurrentThreadId},
+};
+
+static CLOSING: AtomicBool = AtomicBool::new(false);
+static READY: AtomicU32 = AtomicU32::new(0);
+
+pub fn begin() {
+    READY.store(0, Ordering::Release);
+}
+
+fn queue(window: HWND) -> Option<GUITHREADINFO> {
+    unsafe {
+        let thread = GetWindowThreadProcessId(window, null_mut());
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        (thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0).then_some(info)
+    }
+}
+
+fn focused(h: HWND) -> bool {
+    unsafe {
+        GetForegroundWindow() == h
+            && IsWindowVisible(h) != 0
+            && queue(h).is_some_and(|q| {
+                q.hwndActive == h && (q.hwndFocus == h || IsChild(h, q.hwndFocus) != 0)
+            })
+    }
+}
+
+pub fn accepts_input(h: HWND) -> bool {
+    let token = READY.load(Ordering::Acquire);
+    token != 0 && token == desktop::GENERATION.load(Ordering::Acquire) && !closing() && focused(h)
+}
+
+pub fn closing() -> bool {
+    CLOSING.load(Ordering::Acquire)
+}
+
+// A background launcher can still own focus in its own input queue.
+fn still_active(id: Identity) -> bool {
+    let h = id.handle() as HWND;
+    queue(h).is_some_and(|q| q.hwndActive == h && !q.hwndFocus.is_null())
+}
+
+// Playnite can retain an active input queue after Windows has already
+// activated a different process. Only repair this observed split state.
+// Use a fresh thread with its own disposable window, never the WebView queue.
+fn release_launcher(id: Identity, overlay: usize, token: u32) {
+    std::thread::spawn(move || unsafe {
+        let Some(target) = observe(id.handle()) else {
+            return;
+        };
+        if target.identity != id
+            || !target
+                .process
+                .eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
+        {
+            return;
+        }
+        let thread = GetWindowThreadProcessId(id.handle() as HWND, null_mut());
+        let own = GetCurrentThreadId();
+        if thread == 0 || thread == own {
+            return;
+        }
+        let helper = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            null_mut(),
+            WS_POPUP,
+            -32000,
+            -32000,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        );
+        if helper.is_null() {
+            return;
+        }
+        if id.current()
+            && still_active(id)
+            && focused(overlay as HWND)
+            && desktop::GENERATION.load(Ordering::Acquire) == token
+            && !closing()
+            && AttachThreadInput(own, thread, 1) != 0
+        {
+            // No allocation, sleeps or message pump while attached.
+            if GetActiveWindow() == id.handle() as HWND
+                && GetForegroundWindow() == overlay as HWND
+                && desktop::GENERATION.load(Ordering::Acquire) == token
+                && !closing()
+            {
+                SetActiveWindow(helper);
+            }
+            AttachThreadInput(own, thread, 0);
+        }
+        DestroyWindow(helper);
+        log("launcher focus recovery finished");
+    });
+}
+
+fn confirmed(web: bool, native: bool, previous_active: bool) -> bool {
+    web && native && !previous_active
+}
+
+pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
+    let h = handle(&window) as usize;
+    let previous = *PREV.lock().unwrap();
+    std::thread::spawn(move || {
+        let current = || desktop::GENERATION.load(Ordering::Acquire) == token && !closing();
+        let our = h as HWND;
+
+        for attempt in 0..30 {
+            if !current() {
+                return;
+            }
+            let other = previous.filter(|id| still_active(*id));
+            if confirmed(web_focus, focused(our), other.is_some()) {
+                log("focus confirmed: native, webview and previous window");
+                if current() {
+                    READY.store(token, Ordering::Release);
+                }
+                return;
+            }
+            if attempt == 4 && web_focus && focused(our) && !flag("--demo") {
+                if let Some(id) = other {
+                    release_launcher(id, h, token);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if current() {
+            log(&format!(
+                "focus not confirmed native={} web={} previous_active={}",
+                focused(our),
+                web_focus,
+                previous.is_some_and(still_active)
+            ));
+            let _ = window.clone().run_on_main_thread(move || {
+                if desktop::GENERATION.load(Ordering::Acquire) == token {
+                    super::conceal(window)
+                }
+            });
+        }
+    });
+}
+
+fn neutral(pad: XINPUT_GAMEPAD) -> bool {
+    pad.wButtons == 0
+        && pad.bLeftTrigger < 30
+        && pad.bRightTrigger < 30
+        && [pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY]
+            .into_iter()
+            .all(|v| v.unsigned_abs() < 12000)
+}
+
+// Never wait on the dispatcher. Two neutral samples avoid a one-poll gap.
+pub fn dismiss(window: WebviewWindow) {
+    if CLOSING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    begin();
+    desktop::invalidate();
+    let token = desktop::GENERATION.load(Ordering::Acquire);
+    std::thread::spawn(move || {
+        let mut released = false;
+        let mut previous_clear = false;
+        for _ in 0..75 {
+            let mut state = XINPUT_STATE::default();
+            let clear = (0..4)
+                .all(|i| unsafe { XInputGetState(i, &mut state) != 0 } || neutral(state.Gamepad));
+            if clear && previous_clear {
+                released = true;
+                break;
+            }
+            previous_clear = clear;
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let _ = window.clone().run_on_main_thread(move || {
+            if desktop::GENERATION.load(Ordering::Acquire) == token {
+                if !released {
+                    PREV.lock().unwrap().take();
+                    log("release timeout");
+                }
+                super::finish_hide(window);
+            }
+            CLOSING.store(false, Ordering::Release);
+        });
+    });
+}
+
+#[test]
+fn requires_released_buttons_triggers_and_sticks() {
+    let mut pad = XINPUT_GAMEPAD::default();
+    assert!(neutral(pad));
+    pad.wButtons = 8192;
+    assert!(!neutral(pad));
+    pad.wButtons = 0;
+    pad.sThumbLX = i16::MIN;
+    assert!(!neutral(pad));
+    pad.sThumbLX = 0;
+    pad.bLeftTrigger = 180;
+    assert!(!neutral(pad));
+}
+
+#[test]
+fn foreground_alone_cannot_enable_navigation() {
+    assert!(!confirmed(true, true, true));
+    assert!(!confirmed(false, true, false));
+    assert!(!confirmed(true, false, false));
+    assert!(confirmed(true, true, false));
+}

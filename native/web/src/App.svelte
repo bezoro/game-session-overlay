@@ -203,9 +203,9 @@
             loading = false;
         }
     }
-    async function show() {
+    async function show(token = 0) {
         hidden = false;
-        epoch++;
+        const opening = ++epoch;
         loading = false;
         picker = false;
         popup?.close();
@@ -219,13 +219,27 @@
             mixer = f.mixer;
         } else {
             await refresh();
-            await invoke("set_side", { right: profile.side === "Right" });
-        }
-        await focusFirst();
-        if (native)
-            requestAnimationFrame(() =>
-                invoke("frame", { summary: "interface ready" }),
+            if (opening !== epoch) return;
+            await invoke("set_side", { right: profile.side === "Right" }).catch(
+                notify,
             );
+        }
+        if (opening !== epoch) return;
+        await focusFirst();
+        if (native) {
+            const deadline = performance.now() + 500;
+            function reportFocus() {
+                if (opening !== epoch) return;
+                if (!document.hasFocus() && performance.now() < deadline) {
+                    setTimeout(reportFocus, 25);
+                    return;
+                }
+                invoke("frame", { token, webFocus: document.hasFocus() }).catch(
+                    notify,
+                );
+            }
+            reportFocus();
+        }
     }
     function hide() {
         hidden = true;
@@ -573,6 +587,7 @@
 </script>
 
 <svelte:window
+    onblur={() => clearTimeout(repeat)}
     onkeydown={keydown}
     onfocusin={focusChanged}
     onpointerdown={(e) => {

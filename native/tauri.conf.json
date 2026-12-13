@@ -20,6 +20,7 @@
         "skipTaskbar": true,
         "resizable": false,
         "visible": false,
+        "focus": false,
         "backgroundColor": "#00000000"
       }
     ],

@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod desktop;
 mod display;
+mod focus;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
@@ -79,6 +80,10 @@ fn budget(w: &WebviewWindow, low: bool) {
     });
 }
 fn open(w: &WebviewWindow, preferred: Option<Identity>) {
+    if focus::closing() {
+        return;
+    }
+    focus::begin();
     desktop::invalidate();
     let start = Instant::now();
     let h = handle(w);
@@ -136,11 +141,14 @@ fn open(w: &WebviewWindow, preferred: Option<Identity>) {
         return;
     }
     let _ = w.set_focus();
-    let _ = w.eval("window.nativeShow()");
+    let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    let _ = w.eval(format!("window.nativeShow({generation})"));
 }
 #[tauri::command]
 fn conceal(window: WebviewWindow) {
-    desktop::invalidate();
+    focus::dismiss(window)
+}
+fn finish_hide(window: WebviewWindow) {
     let h = handle(&window);
     let previous = PREV.lock().unwrap().take();
     let target = previous.map_or(0, Identity::handle);
@@ -175,17 +183,21 @@ fn conceal(window: WebviewWindow) {
 }
 #[tauri::command]
 fn quit(window: WebviewWindow) {
-    conceal(window.clone());
+    finish_hide(window.clone());
     window.app_handle().exit(0)
 }
 #[tauri::command]
-fn frame(window: WebviewWindow, summary: String) {
+fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
+    if token != desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    focus::confirm(window.clone(), token, web_focus);
     if let Some(t) = OPEN.lock().unwrap().take() {
         log(&format!(
-            "frame_ms={} focused={} {}",
+            "frame_ms={} focused={} web_focus={}",
             t.elapsed().as_millis(),
             unsafe { GetForegroundWindow() == handle(&window) },
-            summary
+            web_focus
         ));
     }
 }
@@ -268,10 +280,13 @@ fn controller(w: WebviewWindow) {
         let mut connected = None;
         let mut armed = false;
         loop {
-            let active = GetForegroundWindow() == h && IsWindowVisible(h) != 0;
+            let active = focus::accepts_input(h);
             if !active && !guide {
                 armed = false;
-                last = "";
+                if !last.is_empty() {
+                    let _ = w.eval("window.nativeKey(\"\")");
+                    last = "";
+                }
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
