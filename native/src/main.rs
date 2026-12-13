@@ -25,7 +25,7 @@ fn flag(s: &str) -> bool {
     env::args().any(|a| a == s)
 }
 fn log(s: &str) {
-    if !flag("--verify") {
+    if !flag("--verify") && !flag("--diagnostics") {
         return;
     }
     let path = env::current_exe().unwrap().with_file_name("session.log");
@@ -288,7 +288,7 @@ fn controller(w: WebviewWindow) {
             std::thread::sleep(Duration::from_millis(if active && found.is_some() {
                 10
             } else if found.is_some() {
-                40
+                12
             } else {
                 400
             }));
@@ -313,7 +313,9 @@ fn ready(window: WebviewWindow) {
     std::thread::spawn(move || shortcuts(a));
     let b = window.clone();
     std::thread::spawn(move || controller(b));
-    open(&window);
+    if !flag("--startup") {
+        open(&window);
+    }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
