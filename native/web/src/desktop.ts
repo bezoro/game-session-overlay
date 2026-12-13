@@ -26,6 +26,11 @@ export interface Channel {
     muted: boolean;
     active: boolean;
 }
+export interface Playback {
+    devices: { id: string; name: string }[];
+    defaults: { game: string; media: string };
+    master: Channel | null;
+}
 export interface Mixer {
     channels: Channel[];
     microphone: { id: string; muted: boolean } | null;
@@ -51,6 +56,14 @@ export const desktop = {
     session: () => invoke<Session>("session"),
     act: (id: string, op: Operation, token: number) =>
         invoke("act", { id, op, token }),
+    outputs: () => invoke<Playback>("playback_devices"),
+    output: (expected: Playback["defaults"], id: string, token: number) =>
+        invoke<void>("select_output", { expected, id, token }),
+    master: (
+        id: string,
+        change: { percent: number } | { muted: boolean },
+        token: number,
+    ) => invoke<Channel>("change_master", { id, change, token }),
     mixer: () => invoke<Mixer>("mixer"),
     set: (
         id: string,

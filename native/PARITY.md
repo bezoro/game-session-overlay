@@ -1,6 +1,6 @@
 # Windows overlay parity checklist
 
-Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This is a source audit. The [WPF behavior guide](../docs/runtime-behavior.md) and [pilot checklist](../docs/pilot-checklist.md) define the baseline. The [native build instructions](README.md) describe the test host.
+Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This is the original source audit with subsequent implementation notes below. The [WPF behavior guide](../docs/runtime-behavior.md) and [pilot checklist](../docs/pilot-checklist.md) define the baseline. The [native build instructions](README.md) describe the test host.
 
 **Present** means a real implementation exists for the named action. **Partial** means at least one behavior differs. **Missing** means the preview lacks the workflow. **New** identifies a design addition outside WPF parity. Check a box only after the acceptance check passes and record the build, environment and result. A checked implementation does not establish compatibility with every game.
 
@@ -15,7 +15,7 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 | [ ] Choose the display | Partial | [Placement](src/display.rs) and [profiles](web/src/profiles.ts) offer Primary, Follow game and Active window. Restore persistent display identity. With a game on the PC, open on the TV, bring the game over and return to the actual prior window on Back. Check mixed DPI, virtual display removal and reconnect. |
 | [ ] Order display priorities | New | Add a per-profile ordered list with an explicit TV choice, launcher, game, active and primary candidates. Test missing candidates and a game on the wrong display. Keep card choice independent of placement. No Apollo process prerequisite. |
 | [ ] Mute the intended microphone | Partial | [WPF](../src/ApolloOverlay/Audio/CoreSystemAudioBackend.cs) uses capture role 2 (communications). [Rust](src/audio.rs) uses `eMultimedia` for capture. Assign distinct defaults and verify only the communications endpoint changes. Reject stale endpoint IDs after a device swap. |
-| [ ] Switch outputs and adjust master level | Missing | [Sound settings](src/desktop.rs) opens Windows Settings. Restore in-panel device selection, independent Windows master mute and volume, readback and unplug recovery. Verify TV → headset → TV with the controller alone. |
+| [ ] Switch outputs and adjust master level | Partial | Originally [Sound settings](src/desktop.rs) opens Windows Settings. Restore in-panel device selection, independent Windows master mute and volume, readback and unplug recovery. Verify TV → headset → TV with the controller alone. |
 | [ ] Adjust app audio | Partial | [Mixer](src/audio.rs) reads the default multimedia output. The card selects the first matching PID channel. Test two sessions from one process, inactive audio, different outputs, external changes and PID reuse against [WPF](../src/ApolloOverlay/Audio/ApplicationAudio.cs). Never fall back to master volume. |
 
 ## 2. Finish Session and Apps
@@ -47,6 +47,11 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 | [ ] Expose automation | Missing | Match the [CLI](../docs/cli.md), [MCP](../docs/mcp.md) and [protocol](../src/ApolloOverlay/Automation/AutomationProtocol.cs) through one backend. Exercise discovery, status, audio, settings, media, history, updates, cancellation, logs and restricted bridge access from both clients while hidden and on each route. |
 | [ ] Diagnose failures | Partial | Preview diagnostics write a local session log. Compare [production diagnostics](../docs/diagnostics.md), bounded command traces, privacy and failure reporting. Verify recovery with a locked or unwritable log directory. |
 | [ ] Install, update and roll back | Missing | The [Windows workflow](../.github/workflows/windows-checks.yml) validates WPF. Add locked Rust and frontend checks, build identity, WebView2 prerequisites, installer and [update lifecycle](../docs/updates.md). Verify clean install, upgrade, channel selection, cancellation, failed update, rollback, restart and uninstall on an isolated installation. |
+
+## Implementation notes after the audit
+
+- Guide now requires a fresh short press. Slot loss during a pending handoff cancels the explicit switch. The communications capture role is selected and rechecked before mute. Verify the physical split-default and disconnect cases.
+- Audio output now lists active endpoints and switches the game and media roles with separate checks. Windows volume and mute target the console endpoint. Keep the Windows Settings fallback for unsupported audio policy implementations. Check both roles after changing device on a real TV.
 
 ## Evidence and next run
 

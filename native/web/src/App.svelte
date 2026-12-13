@@ -1,4 +1,5 @@
 <script lang="ts">
+    import type { Playback } from "./desktop";
     import { onMount, tick } from "svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
@@ -159,6 +160,73 @@
     function appName(t: Target) {
         return t.process.replace(/\.exe$/i, "");
     }
+    let playbackDevices = $state<Playback | null>(null);
+    let changingOutput = $state(false);
+    const outputName = $derived(
+        playbackDevices?.devices.find(
+            (d) => d.id === playbackDevices?.defaults.game,
+        )?.name,
+    );
+    function demoOutputs(): Playback {
+        return {
+            devices: [
+                { id: "tv", name: "Living room TV" },
+                { id: "headset", name: "Headset" },
+            ],
+            defaults: { game: "tv", media: "tv" },
+            master: {
+                id: "tv",
+                pid: 0,
+                muted: false,
+                active: false,
+                percent: 45,
+            },
+        };
+    }
+    let requestIndex = 0;
+    async function readDevices() {
+        const request = ++requestIndex;
+        const started = epoch,
+            revision = audioRevision;
+        if (session.demo) {
+            playbackDevices ??= demoOutputs();
+            return;
+        }
+        const data = await desktop.outputs().catch(() => null);
+        if (
+            request === requestIndex &&
+            started === epoch &&
+            revision === audioRevision &&
+            !writing.size &&
+            !changingOutput
+        )
+            playbackDevices = data;
+    }
+    async function chooseOutput(id: string) {
+        const currentDevices = playbackDevices;
+        if (!currentDevices || changingOutput || writing.size) return;
+        const started = epoch;
+        changingOutput = true;
+        audioRevision++;
+        try {
+            if (session.demo) {
+                currentDevices.defaults = { game: id, media: id };
+                if (currentDevices.master) currentDevices.master.id = id;
+            } else {
+                await desktop.output(
+                    currentDevices.defaults,
+                    id,
+                    session.generation,
+                );
+            }
+            if (started === epoch) notify("Game and media output updated");
+        } catch (error) {
+            if (started === epoch) notify(error);
+        } finally {
+            changingOutput = false;
+            if (started === epoch) await readDevices();
+        }
+    }
     async function refresh() {
         if (loading || hidden || session.demo) return;
         loading = true;
@@ -187,6 +255,9 @@
                 notify("Window no longer available");
             }
             await Promise.all([
+                page === "Audio output" || page === "Advanced mixer"
+                    ? readDevices()
+                    : undefined,
                 desktop
                     .mixer()
                     .then((data) => {
@@ -287,6 +358,13 @@
         });
         if (t) selected = t.id;
         page = next;
+        if (next === "Audio output" || next === "Advanced mixer") {
+            if (!session.demo) playbackDevices = null;
+            void readDevices().then(() => {
+                if (page === next && !main.contains(document.activeElement))
+                    focusFirst();
+            });
+        }
         main.scrollTop = 0;
         focusFirst();
     }
@@ -335,7 +413,8 @@
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
-                if (["focus", "steam", "maximize", "restore"].includes(op)) return;
+                if (["focus", "steam", "maximize", "restore"].includes(op))
+                    return;
                 notify(
                     op === "bring"
                         ? "Window is on this display"
@@ -357,11 +436,13 @@
         c: Channel,
         change: { percent: number } | { muted: boolean },
     ) {
+        const master = c === playbackDevices?.master;
+        if (master && changingOutput) return;
         Object.assign(c, change);
         if (session.demo) return;
         const token = session.generation;
         audioRevision++;
-        const key = JSON.stringify([token, c.id, "percent" in change]);
+        const key = JSON.stringify([token, master, c.id, "percent" in change]);
         pending.set(key, change);
         if (writing.has(key)) return;
         writing.add(key);
@@ -373,7 +454,11 @@
             ) {
                 const next = pending.get(key)!;
                 pending.delete(key);
-                const result = await desktop.set(c.id, next, token);
+                const result = await (master ? desktop.master : desktop.set)(
+                    c.id,
+                    next,
+                    token,
+                );
                 if (!pending.has(key))
                     Object.assign(
                         c,
@@ -460,7 +545,9 @@
     );
     let volumeId = $state<string | undefined>();
     const volumeChannel = $derived(
-        mixer.channels.find((c) => c.id === volumeId),
+        playbackDevices?.master?.id === volumeId && volumeId
+            ? playbackDevices?.master
+            : mixer.channels.find((c) => c.id === volumeId),
     );
     let triggerTimer: number | undefined;
     let pressure = 0;
@@ -910,8 +997,68 @@
                                   : "Standard"}
                         </p>{/each}
                     <button onclick={() => back()}>Back</button>
+                {:else if page === "Audio output"}
+                    <h2>{page}</h2>
+                    {#if playbackDevices?.master}
+                        {@render slider(
+                            playbackDevices.master,
+                            "Windows volume",
+                        )}
+                    {/if}
+                    <h3>Game and media</h3>
+                    {#each playbackDevices?.devices ?? [] as device (device.id)}
+                        {@const gameOutput =
+                            playbackDevices?.defaults.game === device.id}
+                        {@const mediaOutput =
+                            playbackDevices?.defaults.media === device.id}
+                        <button
+                            class="row"
+                            aria-pressed={gameOutput && mediaOutput}
+                            onclick={() => chooseOutput(device.id)}
+                        >
+                            <Headphones />{device.name}
+                            {#if gameOutput && mediaOutput}<Check />
+                            {:else if gameOutput || mediaOutput}<small>
+                                    {gameOutput ? "Game" : "Media"}
+                                </small>{/if}
+                        </button>
+                    {:else}
+                        <p>No playback devices available</p>
+                    {/each}
+                    <button
+                        class="row"
+                        onclick={() =>
+                            trail.at(-1)?.page === "Advanced mixer"
+                                ? back()
+                                : go("Advanced mixer")}
+                    >
+                        <SlidersHorizontal />Advanced mixer<ChevronRight />
+                    </button>
+                    <button
+                        class="row"
+                        onclick={() => launch("Sound settings")}
+                    >
+                        <Headphones />Windows sound settings<ChevronRight />
+                    </button>
                 {:else if page === "Advanced mixer"}
                     <h2>{page}</h2>
+                    <button
+                        class="row"
+                        onclick={() =>
+                            trail.at(-1)?.page === "Audio output"
+                                ? back()
+                                : go("Audio output")}
+                    >
+                        <Headphones />Audio output<small>
+                            {outputName ?? "Choose"}
+                        </small><ChevronRight />
+                    </button>
+                    {#if playbackDevices?.master}
+                        {@render slider(
+                            playbackDevices.master,
+                            "Windows volume",
+                        )}
+                    {/if}
                     {#each mixer.channels as c (c.id)}
                         {@const t = list.find((t) => t.pid === c.pid)}
                         {@render slider(
@@ -1064,9 +1211,9 @@
                                 />{/if}
                         </button>
                         <button
-                            aria-label="Sound settings"
-                            title="Sound settings"
-                            onclick={() => launch("Sound settings")}
+                            aria-label="Audio output"
+                            title="Audio output"
+                            onclick={() => go("Audio output")}
                         >
                             <Headphones />
                         </button>

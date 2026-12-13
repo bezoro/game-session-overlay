@@ -1,5 +1,5 @@
 use super::*;
-use game_session_overlay::{audio, media, targets};
+use game_session_overlay::{audio, media, outputs, targets};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, Ordering};
 pub static GENERATION: AtomicU32 = AtomicU32::new(0);
@@ -364,4 +364,30 @@ fn game_card_behind_playnite() {
         targets::card_target(&windows, previous).map(|t| t.identity),
         previous
     );
+}
+
+#[tauri::command]
+pub async fn playback_devices() -> Result<outputs::Playback, String> {
+    worker(|| outputs::snapshot().map_err(|_| "Windows playback devices unavailable.".to_owned()))
+        .await
+}
+#[tauri::command]
+pub async fn change_master(
+    id: String,
+    change: audio::Change,
+    token: u32,
+) -> Result<audio::Channel, String> {
+    worker(move || {
+        outputs::set_master(&id, change, || permitted(token))
+            .map_err(|_| "Check the Windows master level.".to_owned())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn select_output(
+    expected: outputs::Defaults,
+    id: String,
+    token: u32,
+) -> Result<(), String> {
+    worker(move || outputs::select(expected, &id, || permitted(token)).map_err(String::from)).await
 }

@@ -51,7 +51,7 @@ pub enum Change {
     Muted(bool),
 }
 
-fn take_string(ptr: PWSTR) -> Result<String> {
+pub(crate) fn take_string(ptr: PWSTR) -> Result<String> {
     // The audio APIs allocate these strings with CoTaskMemAlloc.
     unsafe {
         let text = ptr.to_string();

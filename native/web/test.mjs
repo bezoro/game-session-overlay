@@ -147,7 +147,7 @@ try {
     await tap("ArrowRight");
     assert.equal(
         await p.locator(":focus").getAttribute("aria-label"),
-        "Sound settings",
+        "Audio output",
     );
     await tap("ArrowLeft");
     await tap("ArrowLeft");
@@ -193,6 +193,27 @@ try {
     await pad("Escape");
     await pad("");
     assert.equal(await p.locator("article.hidden").count(), 1);
+    const audio = await browser.newPage({
+        viewport: { width: 558, height: 964 },
+    });
+    audio.setDefaultTimeout(2600);
+    await audio.goto(server.resolvedUrls.local[0]);
+    await audio.getByRole("button", { name: "Audio output" }).click();
+    const headset = audio.getByRole("button", { name: "Headset" });
+    await headset.click();
+    assert.equal(await headset.getAttribute("aria-pressed"), "true");
+    await audio
+        .getByRole("button", { name: "Mute Windows volume", exact: true })
+        .click();
+    await audio
+        .getByRole("button", { name: "Unmute Windows volume", exact: true })
+        .waitFor();
+    await audio.getByText("Advanced mixer", { exact: true }).click();
+    assert.equal(
+        await audio.getByRole("slider", { name: "Windows volume" }).count(),
+        1,
+    );
+    await audio.close();
     const live = await browser.newPage();
     live.setDefaultTimeout(2200);
     live.on("pageerror", (e) => errors.push(e.message));
@@ -276,7 +297,10 @@ try {
     });
     await mic.click();
     await live.getByLabel("Play or pause").click();
-    assert.deepEqual(await live.evaluate(() => window.playbackRequest), ["session-42", "pause"]);
+    assert.deepEqual(await live.evaluate(() => window.playbackRequest), [
+        "session-42",
+        "pause",
+    ]);
     await live.evaluate(() => {
         window.finishPlayback();
         window.finishSnapshot();
