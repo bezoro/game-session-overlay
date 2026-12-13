@@ -54,6 +54,8 @@ pub struct Target {
     pub id: String,
     pub title: String,
     pub process: String,
+    #[serde(skip)]
+    pub game_library: bool,
     pub elevated: Option<bool>,
     pub minimized: bool,
     pub maximized: bool,
@@ -146,6 +148,7 @@ pub fn observe(handle: usize) -> Option<Target> {
         }
         Some(Target {
             identity,
+            game_library: in_game_library(&name),
             pid,
             id: identity.key(),
             title: String::from_utf16_lossy(&caption[..count as usize]),
@@ -214,4 +217,18 @@ mod tests {
             .current())
         }
     }
+}
+
+fn in_game_library(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [
+        r"\steamapps\common\",
+        r"\gog games\",
+        r"\xboxgames\",
+        r"\epic games\",
+    ]
+    .iter()
+    .any(|folder| lower.contains(folder))
+        && !lower.contains(r"\epic games\launcher\")
+        && !lower.contains(r"\steamapps\common\steamworks shared\")
 }

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod desktop;
+mod display;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
@@ -77,12 +78,14 @@ fn budget(w: &WebviewWindow, low: bool) {
         }
     });
 }
-fn open(w: &WebviewWindow) {
+fn open(w: &WebviewWindow, preferred: Option<Identity>) {
     desktop::invalidate();
     let start = Instant::now();
     let h = handle(w);
     unsafe {
-        let target = GetForegroundWindow();
+        let target = preferred
+            .filter(|id| id.current())
+            .map_or_else(|| GetForegroundWindow(), |id| id.handle() as *mut _);
         if target != h
             && !target.is_null()
             && pid(target) != std::process::id()
@@ -92,7 +95,15 @@ fn open(w: &WebviewWindow) {
         }
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
-        if GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTOPRIMARY), &mut mi) == 0 {
+        let monitor = if flag("--primary") {
+            MonitorFromPoint(
+                windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
+                MONITOR_DEFAULTTOPRIMARY,
+            )
+        } else {
+            MonitorFromWindow(target, MONITOR_DEFAULTTOPRIMARY)
+        };
+        if GetMonitorInfoW(monitor, &mut mi) == 0 {
             return;
         }
         let r = mi.rcMonitor;
@@ -104,6 +115,10 @@ fn open(w: &WebviewWindow) {
         } else {
             r.left + width / 50
         };
+        log(&format!(
+            "monitor={},{} {}x{}",
+            r.left, r.top, width, height
+        ));
         SetWindowPos(
             h,
             HWND_TOPMOST,
@@ -174,13 +189,13 @@ fn frame(window: WebviewWindow, summary: String) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow) {
+fn toggle(w: &WebviewWindow, preferred: Option<Identity>) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
             conceal(window)
         } else {
-            open(&window)
+            open(&window, preferred)
         }
     });
 }
@@ -200,7 +215,7 @@ fn shortcuts(w: WebviewWindow) {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w)
+                    toggle(&w, None)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -249,6 +264,7 @@ fn controller(w: WebviewWindow) {
         let read: Input = ext.unwrap_or(XInputGetState);
         let mut last = "";
         let mut held = false;
+        let mut last_display = None;
         let mut connected = None;
         let mut armed = false;
         loop {
@@ -267,7 +283,12 @@ fn controller(w: WebviewWindow) {
             }
             let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
             if held && !down && found.is_some() {
-                toggle(&w)
+                let preferred = if IsWindowVisible(h) == 0 && !flag("--primary") {
+                    display::guide_target(GetForegroundWindow() as usize, &mut last_display)
+                } else {
+                    None
+                };
+                toggle(&w, preferred)
             }
             held = down;
             let k = if found.is_some() {
@@ -299,7 +320,7 @@ fn controller(w: WebviewWindow) {
 fn ready(window: WebviewWindow) {
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window);
+        open(&window, None);
         return;
     }
     log("ready");
@@ -314,13 +335,13 @@ fn ready(window: WebviewWindow) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if !flag("--startup") {
-        open(&window);
+        open(&window, None);
     }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window);
+                toggle(&window, None);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);
