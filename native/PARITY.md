@@ -50,6 +50,8 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Implementation notes after the audit
 
+- Guide display now supports an ordered list per profile, including monitor interface paths and named launchers. Verify display identity after a real stream disconnect and reconnect.
+
 - Guide now requires a fresh short press. Slot loss during a pending handoff cancels the explicit switch. The communications capture role is selected and rechecked before mute. Verify the physical split-default and disconnect cases.
 - Audio output now lists active endpoints and switches the game and media roles with separate checks. Windows volume and mute target the console endpoint. Keep the Windows Settings fallback for unsupported audio policy implementations. Check both roles after changing device on a real TV.
 

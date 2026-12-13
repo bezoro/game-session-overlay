@@ -81,12 +81,29 @@ fn budget(w: &WebviewWindow, low: bool) {
         }
     });
 }
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Placement {
     Primary,
     Game,
     Active,
+    Priority(Vec<String>),
+}
+
+#[tauri::command]
+async fn displays() -> Result<Vec<display::Display>, String> {
+    tauri::async_runtime::spawn_blocking(display::connected)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Default)]
+enum Destination {
+    #[default]
+    Foreground,
+    Primary,
+    Window(Identity),
+    Monitor(usize),
 }
 
 static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::Primary);
@@ -108,7 +125,7 @@ fn controller_cursor(window: WebviewWindow, hide: bool) {
     }
     let _ = window.set_cursor_visible(!(hide && active));
 }
-fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, opening_pad: Option<u32>) {
+fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     if focus::closing() {
         return;
     }
@@ -128,20 +145,24 @@ fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, opening_p
         } else {
             None
         };
-        let target = preferred
-            .filter(|id| id.current())
-            .map_or(foreground, |id| id.handle() as *mut _);
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
-        let monitor = if primary || flag("--primary") {
+        let primary = || {
             MonitorFromPoint(
-                windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
+                windows_sys::Win32::Foundation::POINT::default(),
                 MONITOR_DEFAULTTOPRIMARY,
             )
-        } else {
-            MonitorFromWindow(target, MONITOR_DEFAULTTOPRIMARY)
         };
-        if GetMonitorInfoW(monitor, &mut mi) == 0 {
+        let monitor = match destination {
+            _ if flag("--primary") => primary(),
+            Destination::Primary => primary(),
+            Destination::Monitor(handle) => handle as HMONITOR,
+            Destination::Window(id) if id.current() => {
+                MonitorFromWindow(id.handle() as *mut _, MONITOR_DEFAULTTOPRIMARY)
+            }
+            _ => MonitorFromWindow(foreground, MONITOR_DEFAULTTOPRIMARY),
+        };
+        if GetMonitorInfoW(monitor, &mut mi) == 0 && GetMonitorInfoW(primary(), &mut mi) == 0 {
             return;
         }
         let r = mi.rcMonitor;
@@ -235,13 +256,13 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, opening_pad: Option<u32>) {
+fn toggle(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
             conceal(window)
         } else {
-            open(&window, preferred, primary, opening_pad)
+            open(&window, destination, opening_pad)
         }
     });
 }
@@ -261,7 +282,7 @@ fn shortcuts(w: WebviewWindow) {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w, None, false, None)
+                    toggle(&w, Destination::Foreground, None)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -410,21 +431,22 @@ fn controller(w: WebviewWindow) {
             }
             let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
             if found.is_some() && press.sample(Instant::now(), down) {
-                let placement = *PLACEMENT.lock().unwrap();
-                let preferred =
-                    if IsWindowVisible(h) == 0 && !matches!(placement, Placement::Active) {
-                        display::guide_target(GetForegroundWindow() as usize, &mut last_display)
-                    } else {
-                        None
-                    };
-                toggle(
-                    &w,
-                    preferred,
-                    matches!(placement, Placement::Primary),
-                    found,
-                )
+                let placement = PLACEMENT.lock().unwrap().clone();
+                let foreground = GetForegroundWindow() as usize;
+                let destination = if IsWindowVisible(h) != 0 {
+                    Destination::Foreground
+                } else {
+                    match placement {
+                        Placement::Primary => Destination::Primary,
+                        Placement::Active => Destination::Foreground,
+                        Placement::Game => display::guide_target(foreground, &mut last_display)
+                            .map_or(Destination::Foreground, Destination::Window),
+                        Placement::Priority(order) => display::by_priority(&order, foreground)
+                            .map_or(Destination::Primary, Destination::Monitor),
+                    }
+                };
+                toggle(&w, destination, found)
             }
-
             let k = if found.is_some() {
                 direction(input.Gamepad)
             } else {
@@ -481,7 +503,7 @@ fn ready(window: WebviewWindow, placement: Placement) {
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window, None, false, None);
+        open(&window, Destination::Foreground, None);
         return;
     }
     log("ready");
@@ -496,13 +518,13 @@ fn ready(window: WebviewWindow, placement: Placement) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if !flag("--startup") {
-        open(&window, None, false, None);
+        open(&window, Destination::Foreground, None);
     }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window, None, false, None);
+                toggle(&window, Destination::Foreground, None);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);
@@ -559,6 +581,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ready,
             guide_display,
+            displays,
             controller_cursor,
             frame,
             conceal,

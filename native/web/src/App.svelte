@@ -4,6 +4,8 @@
     import { invoke } from "@tauri-apps/api/core";
     import {
         ArrowLeft,
+        ArrowUp,
+        ArrowDown,
         ChevronDown,
         ChevronRight,
         Gamepad2,
@@ -109,12 +111,71 @@
         primary: "Primary display",
         game: "Follow game",
         active: "Active window",
+        priority: "Priority list",
     } as const;
     let placement = $derived(profile.placement ?? "primary");
+    type Rule = { id: string; name: string };
+    const candidates: Rule[] = [
+        { id: "playnite", name: "Playnite" },
+        { id: "steam", name: "Steam" },
+        { id: "epic", name: "Epic Games Launcher" },
+        { id: "gog", name: "GOG Galaxy" },
+        { id: "game", name: "Game" },
+        { id: "active", name: "Active window" },
+    ];
+    let monitors = $state<Rule[]>([]);
+    let priorities = $derived(
+        profile.priority ??
+            candidates.filter((c) =>
+                ["playnite", "steam", "epic", "game", "active"].includes(c.id),
+            ),
+    );
+    function placementValue() {
+        return profile.placement === "priority"
+            ? { priority: priorities.map((r) => r.id) }
+            : (profile.placement ?? "primary");
+    }
+    async function editOrder() {
+        monitors = session.demo
+            ? [
+                  { id: "tv", name: "Living room TV · 3840×2160" },
+                  { id: "desk", name: "Desktop · 2560×1440" },
+              ]
+            : [];
+        go("Priority list");
+        if (!session.demo) {
+            const start = epoch;
+            const result = await invoke<Rule[]>("displays").catch(() => []);
+            if (start === epoch) monitors = result;
+        }
+    }
+    function changeOrder(order: Rule[]) {
+        profile.priority = order;
+        profile.placement = "priority";
+        save();
+    }
+    async function shiftRule(index: number, delta: number) {
+        const next = [...priorities];
+        const [rule] = next.splice(index, 1);
+        const dest = index + delta;
+        next.splice(dest, 0, rule);
+        changeOrder(next);
+        await tick();
+        const row = main.querySelectorAll<HTMLElement>(".priorityRow")[dest];
+        (
+            row?.querySelectorAll("button")[
+                delta > 0 ? 1 : 0
+            ] as HTMLButtonElement
+        )?.focus();
+        if (!row?.contains(document.activeElement))
+            row?.querySelector<HTMLButtonElement>(
+                "button:not(:disabled)",
+            )?.focus();
+    }
     function save() {
         if (native)
             invoke("guide_display", {
-                placement: profile.placement ?? "primary",
+                placement: placementValue(),
             }).catch(notify);
         localStorage.setItem("profiles.v1", JSON.stringify(profiles));
         if (native)
@@ -794,7 +855,8 @@
                 pad = false;
             },
         });
-        if (native) invoke("ready", { placement }).catch(notify);
+        if (native)
+            invoke("ready", { placement: placementValue() }).catch(notify);
         else show();
         const interval = setInterval(() => {
             time();
@@ -1087,6 +1149,10 @@
                         <button
                             class="row"
                             onclick={() => {
+                                if (option === "priority") {
+                                    editOrder();
+                                    return;
+                                }
                                 profile.placement = option;
                                 save();
                                 back();
@@ -1097,6 +1163,73 @@
                             ]}{#if placement === option}<Check />{/if}
                         </button>
                     {/each}
+                {:else if page === "Priority list"}
+                    <h2>Priority list</h2>
+                    <p>
+                        Guide uses the first available display. The game stays
+                        where it is.
+                    </p>
+                    {#if placement !== "priority"}
+                        <button
+                            class="row"
+                            onclick={() => changeOrder([...priorities])}
+                        >
+                            <Check />Use this order
+                        </button>
+                    {/if}
+                    {#each priorities as item, index (item.id)}
+                        {@const offline =
+                            !candidates.some((c) => c.id === item.id) &&
+                            !monitors.some((m) => m.id === item.id)}
+                        <div class="priorityRow">
+                            <small>{index + 1}</small><span title={item.name}>
+                                {item.name}{offline ? " (offline)" : ""}
+                            </span>
+                            <button
+                                aria-label={"Move " + item.name + " up"}
+                                disabled={index === 0}
+                                onclick={() => shiftRule(index, -1)}
+                            >
+                                <ArrowUp />
+                            </button>
+                            <button
+                                aria-label={"Move " + item.name + " down"}
+                                disabled={index === priorities.length - 1}
+                                onclick={() => shiftRule(index, 1)}
+                            >
+                                <ArrowDown />
+                            </button>
+                            <button
+                                aria-label={"Remove " + item.name}
+                                onclick={async () => {
+                                    changeOrder(
+                                        priorities.filter(
+                                            (r) => r.id !== item.id,
+                                        ),
+                                    );
+                                    await focusFirst();
+                                }}
+                            >
+                                <Minus />
+                            </button>
+                        </div>
+                    {/each}
+                    <p>Fallback · Primary display</p>
+                    <h3>Add a priority</h3>
+                    {#each [...monitors, ...candidates].filter((c) => !priorities.some((r) => r.id === c.id)) as item (item.id)}
+                        <button
+                            class="row"
+                            onclick={async () => {
+                                changeOrder([item, ...priorities]);
+                                await tick();
+                                main.querySelector<HTMLButtonElement>(
+                                    ".priorityRow button:not(:disabled)",
+                                )?.focus();
+                            }}
+                        >
+                            <Plus />{item.name}
+                        </button>
+                    {:else}<p>All available choices are in the list.</p>{/each}
                 {:else if page === "Appearance"}
                     <h2>{page}</h2>
                     {#each ["#ffc038", "#82cffc", "#75e5b6"] as accent, i}

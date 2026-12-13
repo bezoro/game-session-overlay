@@ -1,7 +1,8 @@
 export type Profile = {
     name: string;
     side: "Left" | "Right";
-    placement?: "primary" | "game" | "active";
+    placement?: "primary" | "game" | "active" | "priority";
+    priority?: { id: string; name: string }[];
     scale: number;
     accent: string;
 };
@@ -26,9 +27,16 @@ export function load() {
             data?.profiles?.some((p: Profile) => p.name === data.active) &&
             data.profiles.every(
                 (p: Profile) =>
-                    ["primary", "game", "active"].includes(
+                    ["primary", "game", "active", "priority"].includes(
                         p.placement ?? "primary",
                     ) &&
+                    (p.priority === undefined ||
+                        (Array.isArray(p.priority) &&
+                            p.priority.every(
+                                (r) =>
+                                    typeof r?.id === "string" &&
+                                    typeof r?.name === "string",
+                            ))) &&
                     typeof p.name === "string" &&
                     ["Left", "Right"].includes(p.side) &&
                     [100, 115, 130, 150].includes(p.scale) &&

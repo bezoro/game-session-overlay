@@ -207,3 +207,152 @@ fn move_borderless_to_tv_and_center_regular_windows() {
     };
     assert_eq!(placement(small, from, tv, work), (1420, 800, 1000, 500));
 }
+
+#[derive(serde::Serialize)]
+pub struct Display {
+    id: String,
+    name: String,
+    #[serde(skip)]
+    handle: usize,
+}
+
+fn text(value: &[u16]) -> String {
+    String::from_utf16_lossy(&value[..value.iter().position(|v| *v == 0).unwrap_or(value.len())])
+}
+
+pub fn connected() -> Vec<Display> {
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        context: isize,
+    ) -> i32 {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, &mut info.monitorInfo) == 0 {
+            return 1;
+        }
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // Request the monitor interface path rather than persisting the transient HMONITOR.
+        if EnumDisplayDevicesW(info.szDevice.as_ptr(), 0, &mut device, 1) == 0 {
+            return 1;
+        }
+        let id = text(&device.DeviceID);
+        if id.is_empty() {
+            return 1;
+        }
+        let displays = &mut *(context as *mut Vec<Display>);
+        let r = info.monitorInfo.rcMonitor;
+        let name = format!(
+            "{} · {}×{}",
+            text(&device.DeviceString),
+            r.right - r.left,
+            r.bottom - r.top
+        );
+        displays.push(Display {
+            id,
+            name,
+            handle: monitor as usize,
+        });
+        1
+    }
+    let mut displays = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &mut displays as *mut Vec<Display> as isize,
+        );
+    }
+    displays
+}
+
+fn launcher_group(process: &str) -> Option<&'static str> {
+    match process.to_ascii_lowercase().as_str() {
+        "playnite.fullscreenapp.exe" | "playnite.desktopapp.exe" => Some("playnite"),
+        "steam.exe" | "steamwebhelper.exe" => Some("steam"),
+        "epicgameslauncher.exe" => Some("epic"),
+        "galaxyclient.exe" => Some("gog"),
+        _ => None,
+    }
+}
+
+fn resolve(
+    order: &[String],
+    monitors: &[Display],
+    windows: &[(&str, usize)],
+    foreground: Option<usize>,
+) -> Option<usize> {
+    for rule in order {
+        let candidate = match rule.as_str() {
+            "primary" => return None,
+            "active" => foreground,
+            _ => monitors
+                .iter()
+                .find(|d| &d.id == rule)
+                .map(|d| d.handle)
+                .or_else(|| {
+                    windows
+                        .iter()
+                        .find(|(kind, _)| *kind == rule)
+                        .map(|(_, m)| *m)
+                }),
+        };
+        if candidate.is_some() {
+            return candidate;
+        }
+    }
+    None
+}
+
+pub fn by_priority(order: &[String], foreground: usize) -> Option<usize> {
+    let monitor_for = |handle: usize| {
+        let monitor = unsafe { MonitorFromWindow(handle as *mut _, MONITOR_DEFAULTTONULL) };
+        (!monitor.is_null()).then_some(monitor as usize)
+    };
+    let monitors = connected();
+    let mut windows = Vec::new();
+    for w in discover().unwrap_or_default() {
+        if w.minimized || !w.identity.current() {
+            continue;
+        }
+        let kind = if w.game_library {
+            Some("game")
+        } else {
+            launcher_group(&w.process)
+        };
+        if let (Some(kind), Some(m)) = (kind, monitor_for(w.identity.handle())) {
+            windows.push((kind, m));
+        }
+    }
+    resolve(order, &monitors, &windows, monitor_for(foreground))
+}
+
+#[test]
+fn priorities_skip_disconnected_tv_and_can_prefer_a_launcher_over_a_game() {
+    let tv = Display {
+        id: "tv".into(),
+        name: String::new(),
+        handle: 3,
+    };
+    let order = ["tv", "playnite", "game", "active"].map(String::from);
+    let windows = [("game", 1), ("playnite", 2)];
+    assert_eq!(resolve(&order, &[tv], &windows, Some(4)), Some(3));
+    assert_eq!(resolve(&order, &[], &windows, Some(4)), Some(2));
+    assert_eq!(resolve(&order, &[], &windows[..1], Some(4)), Some(1));
+    assert_eq!(resolve(&order, &[], &[], Some(4)), Some(4));
+    assert_eq!(resolve(&order, &[], &[], None), None);
+}
+
+#[test]
+fn monitor_interface_paths_are_unique() {
+    let monitors = connected();
+    eprintln!("Detected {} named monitor paths", monitors.len());
+    for (index, monitor) in monitors.iter().enumerate() {
+        assert!(monitors[..index].iter().all(|m| m.id != monitor.id));
+    }
+}

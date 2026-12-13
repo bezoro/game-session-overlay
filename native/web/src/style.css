@@ -631,3 +631,13 @@ html.padCursor * {
     border-radius: 0.4em 0.4em 0.7em 0.7em;
     min-width: 2.25em;
 }
+
+.priorityRow {
+    display: grid;
+    grid-template-columns: 1.6em minmax(0, 1fr) repeat(3, 2.6em);
+    align-items: center;
+}
+.priorityRow small { color: var(--accent); }
+.priorityRow span { overflow-wrap: anywhere; }
+.priorityRow button { padding: 0; min-height: 2.6em; justify-content: center; }
+.priorityRow button:disabled { opacity: .3; }

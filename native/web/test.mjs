@@ -87,6 +87,26 @@ try {
         await p.getByRole("button", { name: /Guide display/ }).textContent(),
         /Follow game/,
     );
+    await p.getByRole("button", { name: /Guide display/ }).click();
+    await click("Priority list");
+    await click("Use this order");
+    await p.getByRole("button", { name: /Living room TV/ }).click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Living room TV/,
+    );
+    await p.getByLabel("Move Playnite up").click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Playnite/,
+    );
+    await p.getByLabel("Remove Steam").click();
+    assert.equal(
+        await p.locator(".priorityRow").filter({ hasText: "Steam" }).count(),
+        0,
+    );
+    await key("Escape");
+    await key("Escape");
     await click("Delete Desktop");
     await click("Cancel");
     assert.equal(await p.locator(".tile").count(), 2);
