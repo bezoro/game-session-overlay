@@ -72,6 +72,36 @@ try {
         await p.evaluate(() => document.activeElement.textContent.trim()),
         "Preferences",
     );
+
+    await click("Session");
+    const slider = p.getByRole("slider");
+    const { x, y, width, height } = await slider.boundingBox();
+    const level = async () => Number(await slider.inputValue());
+    await p.mouse.move(x + width * 0.7, y + height / 2);
+    await p.mouse.down();
+    await p.mouse.move(x + width * 0.3, y + height / 2, { steps: 8 });
+    await p.mouse.up();
+    const start = await level();
+    assert(Math.abs(start - 30) < 3);
+    await slider.focus();
+    const clock = new Date("2026-12-13T12:00:00Z");
+    await p.clock.install({ time: clock });
+    await p.clock.pauseAt(new Date(+clock + 1000));
+    const pad = (direction) =>
+        p.evaluate((k) => window.nativeKey(k), direction);
+    await pad("ArrowRight");
+    assert.equal(await level(), start + 1);
+    await p.clock.runFor(800);
+    const slow = await level();
+    await p.clock.runFor(800);
+    const fast = await level();
+    assert(fast - slow > slow - start && slow > start + 1);
+    await pad("");
+    await p.clock.runFor(500);
+    assert.equal(await level(), fast);
+    await pad("ArrowLeft");
+    await pad("");
+    assert.equal(await level(), fast - 1);
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
