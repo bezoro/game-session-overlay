@@ -2,12 +2,12 @@ use super::*;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 
 type Position = (i32, i32);
-struct Parked {
-    original: Position,
+struct Tracking {
+    original: Option<Position>,
     anchor: Position,
 }
 
-static PARKED: Mutex<Option<Parked>> = Mutex::new(None);
+static TRACKING: Mutex<Option<Tracking>> = Mutex::new(None);
 
 fn position() -> Option<Position> {
     let mut point = POINT::default();
@@ -18,16 +18,22 @@ fn position() -> Option<Position> {
 // the overlay has foreground focus. Park it in the panel's empty gutter.
 // Never clip the pointer or change the machine's system cursors.
 pub fn park(h: HWND) {
-    let mut parked = PARKED.lock().unwrap();
-    if parked.is_some() {
+    let mut tracking = TRACKING.lock().unwrap();
+    if tracking.is_some() {
         return;
     }
     let Some(original) = position() else { return };
     unsafe {
         let mut rect = RECT::default();
-        if GetForegroundWindow() != h
-            || IsWindowVisible(h) == 0
-            || GetWindowRect(h, &mut rect) == 0
+        if GetForegroundWindow() != h || IsWindowVisible(h) == 0 {
+            return;
+        }
+        // Observe movement even if parking would disrupt another display or drag.
+        *tracking = Some(Tracking {
+            original: None,
+            anchor: original,
+        });
+        if GetWindowRect(h, &mut rect) == 0
             || MonitorFromPoint(
                 POINT {
                     x: original.0,
@@ -46,7 +52,10 @@ pub fn park(h: HWND) {
             rect.top + (rect.bottom - rect.top) / 2,
         );
         if position() == Some(original) && SetCursorPos(anchor.0, anchor.1) != 0 {
-            *parked = Some(Parked { original, anchor });
+            *tracking = Some(Tracking {
+                original: Some(original),
+                anchor,
+            });
         }
     }
 }
@@ -54,23 +63,42 @@ pub fn park(h: HWND) {
 // Pointer movement transfers ownership back to the user. Do not jump back
 // to the saved location after a mouse or touchpad has taken over.
 pub fn moved() -> bool {
-    let mut parked = PARKED.lock().unwrap();
-    if parked
+    take_movement(&mut TRACKING.lock().unwrap(), position)
+}
+
+fn take_movement(tracking: &mut Option<Tracking>, read: impl FnOnce() -> Option<Position>) -> bool {
+    if tracking
         .as_ref()
-        .is_some_and(|p| position().is_some_and(|pos| pos != p.anchor))
+        .is_some_and(|p| read().is_some_and(|pos| pos != p.anchor))
     {
-        parked.take();
+        tracking.take();
         return true;
     }
     false
 }
 
 pub fn restore() {
-    if let Some(p) = PARKED.lock().unwrap().take() {
-        if position() == Some(p.anchor) {
-            unsafe {
-                SetCursorPos(p.original.0, p.original.1);
-            }
+    let mut tracking = TRACKING.lock().unwrap();
+    let Some(saved) = tracking.take() else { return };
+    let Some(original) = saved.original else {
+        return;
+    };
+    if position() == Some(saved.anchor) {
+        unsafe {
+            SetCursorPos(original.0, original.1);
         }
+    }
+}
+
+#[test]
+fn only_real_motion_takes_over_with_or_without_parking() {
+    for original in [None, Some((70, 90))] {
+        let mut tracking = Some(Tracking {
+            original,
+            anchor: (-10, 5),
+        });
+        assert!(!take_movement(&mut tracking, || Some((-10, 5))));
+        assert!(take_movement(&mut tracking, || Some((5, 5))));
+        assert!(tracking.is_none());
     }
 }
