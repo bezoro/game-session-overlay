@@ -703,6 +703,9 @@
             nativeShow: show,
             nativeKey: controller,
             nativePressure,
+            nativeMouse: () => {
+                pad = false;
+            },
         });
         if (native) invoke("ready", { placement }).catch(notify);
         else show();
@@ -726,7 +729,7 @@
     }}
     onfocus={() => (windowFocused = true)}
     onpointermove={(e) => {
-        if (e.movementX || e.movementY) pad = false;
+        if (!native && (e.movementX || e.movementY)) pad = false;
     }}
     onwheel={() => (pad = false)}
     onkeydown={keydown}

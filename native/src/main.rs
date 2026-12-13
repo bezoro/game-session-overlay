@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod cursor;
 mod desktop;
 mod display;
 mod focus;
@@ -100,6 +101,11 @@ fn controller_cursor(window: WebviewWindow, hide: bool) {
     let active = unsafe {
         GetForegroundWindow() == handle(&window) && IsWindowVisible(handle(&window)) != 0
     };
+    if hide && active {
+        cursor::park(handle(&window));
+    } else {
+        cursor::restore();
+    }
     let _ = window.set_cursor_visible(!(hide && active));
 }
 fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool, from_pad: bool) {
@@ -172,6 +178,7 @@ fn conceal(window: WebviewWindow) {
     focus::dismiss(window)
 }
 fn finish_hide(window: WebviewWindow) {
+    cursor::restore();
     let _ = window.set_cursor_visible(true);
     let h = handle(&window);
     let previous = PREV.lock().unwrap().take();
@@ -333,6 +340,10 @@ fn controller(w: WebviewWindow) {
         let mut armed = false;
         loop {
             let active = focus::accepts_input(h);
+            if active && cursor::moved() {
+                let _ = w.set_cursor_visible(true);
+                let _ = w.eval("window.nativeMouse()");
+            }
             if !active && !guide {
                 trigger_ready = false;
                 if trigger != 0 {
@@ -490,6 +501,14 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .on_window_event(|_, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed
+            ) {
+                cursor::restore();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             ready,
             guide_display,
