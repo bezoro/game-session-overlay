@@ -107,7 +107,7 @@ try {
     await p.mouse.up();
     const start = await level();
     assert(Math.abs(start - 30) < 3);
-    await slider.focus();
+    await p.locator(".speaker").focus();
     const clock = new Date("2026-12-13T12:00:00Z");
     await p.clock.install({ time: clock });
     await p.clock.pauseAt(new Date(+clock + 1000));
@@ -127,6 +127,25 @@ try {
     await pad("");
     assert.equal(await level(), fast - 1);
 
+    await slider.focus();
+    await pad("ArrowRight");
+    await pad("");
+    assert.equal(await level(), fast);
+    const beforeMute = await slider.getAttribute("aria-valuetext");
+    await pad("Enter");
+    await pad("");
+    assert.notEqual(await slider.getAttribute("aria-valuetext"), beforeMute);
+    assert.equal(await level(), fast);
+    await pad("x");
+    await pad("");
+    await p.getByRole("slider", { name: "App volume" }).waitFor();
+    assert(await p.locator(".speaker:focus").count());
+    await pad("ArrowLeft");
+    await pad("");
+    assert.equal(await level(), fast - 1);
+    await pad("ArrowDown");
+    await pad("");
+    assert.equal(await p.locator(".volume :focus").count(), 0);
     const live = await browser.newPage();
     live.setDefaultTimeout(2200);
     live.on("pageerror", (e) => errors.push(e.message));

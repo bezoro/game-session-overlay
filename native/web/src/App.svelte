@@ -479,8 +479,11 @@
             changeTab(tab + (key === "PageUp" ? -1 : 1));
             return;
         }
+        const volume = focused.closest(".volume");
         if (key === "Enter") {
-            focused.click();
+            (
+                volume?.querySelector<HTMLButtonElement>(".speaker") ?? focused
+            ).click();
             return;
         }
         if (key === "x" && !page) {
@@ -524,14 +527,14 @@
                 return;
             }
         }
-        if (
-            focused instanceof HTMLInputElement &&
-            (key === "ArrowLeft" || key === "ArrowRight")
-        ) {
-            focused.value = String(
-                +focused.value + (key === "ArrowLeft" ? -1 : 1),
+        const slider = volume?.querySelector<HTMLInputElement>(
+            'input[type="range"]',
+        );
+        if (slider && (key === "ArrowLeft" || key === "ArrowRight")) {
+            slider.value = String(
+                +slider.value + (key === "ArrowLeft" ? -1 : 1),
             );
-            focused.dispatchEvent(new Event("input", { bubbles: true }));
+            slider.dispatchEvent(new Event("input", { bubbles: true }));
             return;
         }
         move(document.querySelector("article")!, key);
@@ -566,8 +569,7 @@
             if (key.startsWith("Arrow")) {
                 const time = performance.now() - started;
                 const slider =
-                    (current ||
-                        document.activeElement instanceof HTMLInputElement) &&
+                    (current || document.activeElement?.closest(".volume")) &&
                     ["ArrowLeft", "ArrowRight"].includes(key);
                 repeat = window.setTimeout(
                     run,

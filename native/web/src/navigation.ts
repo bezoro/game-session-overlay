@@ -25,7 +25,9 @@ export function move(root: HTMLElement, key: string) {
     const [x, y] = center(current);
     let next: HTMLElement | undefined,
         best = Infinity;
+    const volume = current.closest(".volume");
     for (const item of list) {
+        if (volume?.contains(item)) continue;
         const [u, v] = center(item);
         if (dx ? dx * (u - x) <= 1 || Math.abs(y - v) > 8 : dy * (v - y) <= 1)
             continue;
