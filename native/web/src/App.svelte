@@ -153,7 +153,12 @@
         if (loading || hidden || session.demo) return;
         loading = true;
         const e = epoch,
-            revision = audioRevision;
+            revision = audioRevision,
+            playback = playbackRevision;
+        const acceptPlayback = () =>
+            e === epoch &&
+            playback === playbackRevision &&
+            playbackPending !== epoch;
         try {
             const now = await desktop.session();
             if (e !== epoch) return;
@@ -186,10 +191,10 @@
                 desktop
                     .media(now.generation)
                     .then((data) => {
-                        if (e === epoch) media = data;
+                        if (acceptPlayback()) media = data;
                     })
                     .catch(() => {
-                        if (e === epoch) media = null;
+                        if (acceptPlayback()) media = null;
                     }),
             ]);
         } catch (e) {
@@ -306,6 +311,8 @@
         }
     }
     let audioRevision = 0;
+    let playbackRevision = 0;
+    let playbackPending: number | null = null;
     const pending = new Map<string, { percent: number } | { muted: boolean }>();
     const writing = new Set<string>();
     async function adjust(
@@ -368,7 +375,7 @@
         }
     }
     async function transport(cmd: Transport) {
-        if (!media) return;
+        if (!media || playbackPending === epoch) return;
         if (session.demo) {
             if (cmd === "next" || cmd === "previous")
                 media.title =
@@ -377,6 +384,8 @@
             return;
         }
         const started = epoch;
+        playbackPending = started;
+        playbackRevision++;
         try {
             const result = await desktop.media(session.generation, [
                 media.source,
@@ -385,6 +394,11 @@
             if (started === epoch) media = result;
         } catch (e) {
             if (started === epoch) notify(e);
+        } finally {
+            if (playbackPending === started) {
+                playbackPending = null;
+                playbackRevision++;
+            }
         }
     }
     function launch(action: string) {
@@ -394,8 +408,12 @@
         }
         const started = epoch;
         invoke("launch", { action, token: session.generation })
-            .then(() => { if (started === epoch) hide(); })
-            .catch(e => { if (started === epoch) notify(e); });
+            .then(() => {
+                if (started === epoch) hide();
+            })
+            .catch((e) => {
+                if (started === epoch) notify(e);
+            });
     }
     let lastMain: HTMLElement | undefined;
     let activeId = $state("");

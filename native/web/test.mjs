@@ -147,6 +147,15 @@ try {
                         channels: [],
                         microphone: { id: "mic", muted: false },
                     };
+                if (cmd === "playback" && window.delayMixer) {
+                    if (args.request)
+                        return {
+                            title: "Paused track",
+                            source: "Player",
+                            playing: false,
+                        };
+                    await new Promise((r) => (window.finishPlayback = r));
+                }
                 if (cmd === "launch" || cmd === "microphone" || args?.request) {
                     await new Promise((resolve) => finish.push(resolve));
                     if (cmd === "microphone") return { id: "mic", muted: true };
@@ -187,7 +196,12 @@ try {
         timeout: 5000,
     });
     await mic.click();
-    await live.evaluate(() => window.finishSnapshot());
+    await live.getByLabel("Play or pause").click();
+    await live.evaluate(() => {
+        window.finishPlayback();
+        window.finishSnapshot();
+    });
+    assert.equal(await live.locator(".song b").textContent(), "Paused track");
     assert.equal(await mic.getAttribute("title"), "Unmute microphone");
     assert.deepEqual(errors, []);
     console.log(
