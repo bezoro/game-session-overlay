@@ -1,4 +1,4 @@
-use game_session_overlay::targets::{discover, Identity};
+use game_session_overlay::targets::{discover, launcher, Identity};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Gdi::*,
@@ -41,14 +41,7 @@ pub fn guide_target(foreground: usize, last_display: &mut Option<usize>) -> Opti
             seen.push(monitor);
         }
         if full || window.game_library {
-            let launcher = matches!(
-                window.process.to_ascii_lowercase().as_str(),
-                "playnite.fullscreenapp.exe"
-                    | "steam.exe"
-                    | "steamwebhelper.exe"
-                    | "epicgameslauncher.exe"
-                    | "galaxyclient.exe"
-            );
+            let launcher = launcher(&window.process);
             let priority = rank(
                 window.identity.handle() == foreground,
                 window.game_library,

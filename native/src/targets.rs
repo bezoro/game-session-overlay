@@ -177,9 +177,72 @@ pub fn discover() -> Result<Vec<Target>, String> {
     Ok(handles.into_iter().filter_map(observe).collect())
 }
 
+pub fn launcher(process: &str) -> bool {
+    matches!(
+        process.to_ascii_lowercase().as_str(),
+        "playnite.fullscreenapp.exe"
+            | "steam.exe"
+            | "steamwebhelper.exe"
+            | "epicgameslauncher.exe"
+            | "galaxyclient.exe"
+    )
+}
+
+// The session card may represent a game behind its launcher. Keep PREV
+// independent so Back still returns to the window that opened the overlay.
+// discover() supplies z-order as the tie breaker for multiple games.
+pub fn card_target(windows: &[Target], previous: Option<Identity>) -> Option<&Target> {
+    windows
+        .iter()
+        .filter(|t| t.game_library && !launcher(&t.process))
+        .min_by_key(|t| (t.minimized, Some(t.identity) != previous))
+        .or_else(|| windows.iter().find(|t| Some(t.identity) == previous))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn card_prefers_a_running_game_over_a_launcher() {
+        let make = |pid, process: &str, game_library, minimized| {
+            let identity = Identity {
+                hwnd: pid as usize,
+                pid,
+                created: 1,
+                thread: 1,
+            };
+            Target {
+                identity,
+                id: identity.key(),
+                pid,
+                process: process.into(),
+                title: process.into(),
+                game_library,
+                minimized,
+                pinned: false,
+                maximized: false,
+                elevated: None,
+            }
+        };
+        let mut windows = [
+            make(1, "Playnite.FullscreenApp.exe", true, false),
+            make(2, "first.exe", true, true),
+            make(3, "second.exe", true, false),
+        ];
+        let previous = Some(windows[0].identity);
+        assert_eq!(card_target(&windows, previous).unwrap().pid, 3);
+        windows[1].minimized = false;
+        assert_eq!(
+            card_target(&windows, Some(windows[2].identity))
+                .unwrap()
+                .pid,
+            3
+        );
+        assert_eq!(card_target(&windows, previous).unwrap().pid, 2);
+        assert_eq!(card_target(&windows[..1], previous).unwrap().pid, 1);
+        assert!(card_target(&[], previous).is_none());
+    }
+
     #[test]
     fn rejects_invalid_windows() {
         assert!(observe(0).is_none());

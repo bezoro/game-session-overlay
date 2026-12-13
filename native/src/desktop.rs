@@ -50,6 +50,7 @@ fn battery() -> Option<String> {
     }
     None
 }
+
 #[tauri::command]
 pub async fn session() -> Result<Session, String> {
     let generation = GENERATION.load(Ordering::SeqCst);
@@ -57,15 +58,14 @@ pub async fn session() -> Result<Session, String> {
     worker(move || {
         let demo = flag("--demo");
         let windows = if demo { vec![] } else { targets::discover()? };
-        let foreground = windows
-            .iter()
-            .find(|t| Some(t.identity) == previous)
-            .map(|t| t.id.clone());
+        let card = targets::card_target(&windows, previous);
+        let foreground = card.map(|t| t.id.clone());
+        let steam = card.is_some_and(|t| steam::loaded(t.identity));
         Ok(Session {
             generation,
             demo,
             windows,
-            steam: foreground.is_some() && previous.is_some_and(steam::loaded),
+            steam,
             foreground,
             elevated: targets::own_elevation(),
             controller: battery(),
@@ -134,11 +134,16 @@ pub async fn act(
         if focus {
             super::focus::before_switch(token, owner)?;
         }
-        let t = targets::discover()?
-            .into_iter()
+        let windows = targets::discover()?;
+        let t = windows
+            .iter()
             .find(|w| w.id == id)
             .ok_or("Window no longer available.")?;
-        if shortcut && (*PREV.lock().unwrap() != Some(t.identity) || !steam::loaded(t.identity)) {
+        if shortcut
+            && (targets::card_target(&windows, *PREV.lock().unwrap()).map(|c| c.identity)
+                != Some(t.identity)
+                || !steam::loaded(t.identity))
+        {
             return Err("Steam overlay is not available for this window.".into());
         }
         let binding = if shortcut {
@@ -305,4 +310,35 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
         Ok(())
     })
     .await
+}
+
+#[test]
+#[ignore = "Requires Playnite Fullscreen and Monster Hunter Wilds running together"]
+fn game_card_behind_playnite() {
+    let mut windows = targets::discover().unwrap();
+    windows.retain(|t| {
+        t.process.eq_ignore_ascii_case("MonsterHunterWilds.exe")
+            || t.process.eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
+    });
+    windows.sort_by_key(|t| !targets::launcher(&t.process));
+    let previous = Some(windows[0].identity);
+    assert!(targets::launcher(&windows[0].process));
+    let game = targets::card_target(&windows, previous).unwrap();
+    assert!(game.process.eq_ignore_ascii_case("MonsterHunterWilds.exe"));
+    assert!(steam::loaded(game.identity));
+    for t in &mut windows {
+        if t.game_library {
+            t.minimized = true;
+        }
+    }
+    assert!(
+        targets::card_target(&windows, previous)
+            .unwrap()
+            .game_library
+    );
+    windows.retain(|t| !t.game_library);
+    assert_eq!(
+        targets::card_target(&windows, previous).map(|t| t.identity),
+        previous
+    );
 }

@@ -32,3 +32,4 @@ System > Guide display sets placement per profile. The default is the primary di
 ### Steam Overlay
 
 Use Y in Session when the Steam renderer is detected. The host reads the active Steam account's saved overlay binding from localconfig.vdf on demand. It checks the target and binding again after restoring focus. Supported keys include letters, digits, F1 through F12, Tab, Space, Insert, Home, End and backquote, optionally with Shift, Ctrl or Alt. The host rejects unavailable, unsupported and reserved combinations instead of guessing a shortcut. Changes take effect when Steam writes its settings. A sent shortcut does not confirm that Steam displayed the overlay.
+The Session card prefers a recognized game over its launcher, even if the launcher covers the game. Visible games take precedence over minimized ones. Ties prefer the session window and then window stacking order. Back retains the original focus target.
