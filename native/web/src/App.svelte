@@ -422,12 +422,7 @@
             return;
         }
         if (key === "Enter") {
-            if (focused.closest("footer")) {
-                items(main)[0]?.focus();
-                return;
-            }
-            if (current) act(current, "focus");
-            else focused.click();
+            focused.click();
             return;
         }
         if (key === "x" && !page) {

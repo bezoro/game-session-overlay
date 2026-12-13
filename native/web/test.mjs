@@ -54,6 +54,19 @@ try {
         await p.locator("input").nth(1).getAttribute("aria-valuetext"),
         "41%, muted",
     );
+
+    const app = p.locator(".card").nth(1);
+    await app.locator(".switch").focus();
+    await key("Tab");
+    await key("Enter");
+    await p.getByRole("button", { name: "Close window…" }).waitFor();
+    await key("Escape");
+    await app.locator(".speaker").focus();
+    await key("Enter");
+    assert.equal(
+        await app.locator("input").getAttribute("aria-valuetext"),
+        "41%",
+    );
     await key("x");
     await click("Close window…");
     assert.equal(
