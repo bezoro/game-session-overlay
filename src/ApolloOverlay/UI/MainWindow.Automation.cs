@@ -329,7 +329,7 @@ public partial class MainWindow
         new("media-control", true, "Play, pause, or skip in the current Windows media session", "Execute", ["activate"], Scope: "session")
     ];
 
-    private string Capability(Entry entry) => entry.Id is "close" or "close-detail" or "confirm-close" ? "RequiresGesture" : SynchronousActions.Contains(entry.Id) || LegacyAudioAction(entry.Id)
+    private string Capability(Entry entry) => entry.Id is "close" or "close-detail" or "confirm-close" or "confirm-standard" ? "RequiresGesture" : SynchronousActions.Contains(entry.Id) || LegacyAudioAction(entry.Id)
         || view.Current.ChooseSession
         && entry.Id.StartsWith("window:", StringComparison.Ordinal)
         || entry.Id.StartsWith("options:", StringComparison.Ordinal)

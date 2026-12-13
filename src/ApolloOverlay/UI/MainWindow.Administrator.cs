@@ -12,7 +12,7 @@ public partial class MainWindow
         private get; set;
     }
     private bool ShowStandardMode => diagnostic ? StandardModeRowFixture : administratorMode && !Controller.Platform.IsPreview;
-    private readonly HashSet<(int Pid, long Started)> elevatedApps = [];
+    private readonly Dictionary<(int Pid, long Started), WindowRef> elevatedApps = [];
     private readonly CancellationTokenSource endMonitoring = new();
     private WindowRef? shieldTarget;
 
@@ -29,28 +29,16 @@ public partial class MainWindow
         GameShield.Visibility = Visibility.Collapsed;
         if (target is null || target.Started <= 0)
             return;
-        try
-        {
-            var elevated = await Task.Run(() =>
-            {
-                var peer = AutomationPipeSecurity.ReadPeer(target.Pid);
-                return peer.Started == target.Started && peer.Elevated
-                    && AutomationPipeSecurity.SameSession(AutomationPipeSecurity.Current(), peer);
-            });
-            if (elevated && !exiting && ReferenceEquals(shieldTarget, target) && Controller.CardTargetAvailable(target))
-                GameShield.Visibility = Visibility.Visible;
-        }
-        catch (Exception error) when (AdministratorRestart.RestartError(error))
-        {
-            // Access denied alone does not identify the target's elevation.
-        }
+        var elevated = await Task.Run(() => IsElevatedGame(target));
+        if (elevated && !exiting && ReferenceEquals(shieldTarget, target) && Controller.CardTargetAvailable(target))
+            GameShield.Visibility = Visibility.Visible;
     }
 
     private async Task WatchElevatedApp(WindowRef? target)
     {
         if (!administratorMode || diagnostic || Controller.Platform.IsPreview || target is null
             || !SessionTracker.PossibleGame(target) || target.Started <= 0
-            || !elevatedApps.Add((target.Pid, target.Started)))
+            || !elevatedApps.TryAdd((target.Pid, target.Started), target))
             return;
         var token = endMonitoring.Token;
         var ended = false;
@@ -59,9 +47,7 @@ public partial class MainWindow
             ended = await Task.Run(async () =>
             {
                 using var process = Process.GetProcessById(target.Pid);
-                var peer = AutomationPipeSecurity.ReadPeer(target.Pid);
-                if (!peer.Elevated || peer.Started != target.Started || process.StartTime.ToUniversalTime().Ticks != target.Started
-                    || !AutomationPipeSecurity.SameSession(AutomationPipeSecurity.Current(), peer))
+                if (process.StartTime.ToUniversalTime().Ticks != target.Started || !IsElevatedGame(target))
                     return false;
                 await process.WaitForExitAsync(token);
                 return true;
@@ -118,7 +104,7 @@ public partial class MainWindow
 
     private void RestartAdministratorFromTray() => BeginAdministratorRestart(fromTray: true);
 
-    private void BeginAdministratorRestart(bool fromTray)
+    private void BeginAdministratorRestart(bool fromTray, bool confirmed = false)
     {
         if (diagnostic || Controller.Platform.IsPreview || exiting || closeRequested)
             return;
@@ -133,10 +119,59 @@ public partial class MainWindow
             return;
         }
 
+        if (!confirmed && !AdministratorRestartTask.IsCompleted)
+            return;
+        if (administratorMode && !confirmed)
+        {
+            var apps = elevatedApps.Values.ToList();
+            if (Controller.Session.CardTarget is { } card && SessionTracker.PossibleGame(card) && Controller.CardTargetAvailable(card))
+                apps.Add(card);
+            var games = apps.DistinctBy(app => (app.Pid, app.Started)).ToArray();
+            if (games.Length != 0)
+            {
+                AdministratorRestartTask = CheckStandardMode(games, fromTray);
+                return;
+            }
+        }
         if (fromTray)
             AdministratorRestartTask = RestartAdministratorCore();
         else if (NavigationAllowed)
             QueueHandoff(() => AdministratorRestartTask = RestartAdministratorCore());
+    }
+
+    private async Task CheckStandardMode(WindowRef[] candidates, bool fromTray)
+    {
+        var cycle = focusCycle;
+        var route = view.Current;
+        var games = await Task.Run(() => candidates.Where(IsElevatedGame).ToArray());
+        if (cycle != focusCycle || route != view.Current || exiting || closeRequested || busy || Confirming || TransitionPending)
+            return;
+        if (games.Length == 0)
+        {
+            BeginAdministratorRestart(fromTray, confirmed: true);
+            return;
+        }
+        if (fromTray && !NavigationAllowed)
+        {
+            OpenPanel();
+            await OpeningTask;
+        }
+        if (ValidateNavigationOwnership() && !busy && !TransitionPending && !Confirming && !ownedDialog && !exiting && !closeRequested)
+            ConfirmStandardMode(games);
+    }
+
+    private static bool IsElevatedGame(WindowRef game)
+    {
+        try
+        {
+            var peer = AutomationPipeSecurity.ReadPeer(game.Pid);
+            return peer.Started == game.Started && peer.Elevated
+                && AutomationPipeSecurity.SameSession(AutomationPipeSecurity.Current(), peer);
+        }
+        catch (Exception error) when (AdministratorRestart.RestartError(error))
+        {
+            return false;
+        }
     }
 
     private void ReportAdministratorRestartBlocked(string message)

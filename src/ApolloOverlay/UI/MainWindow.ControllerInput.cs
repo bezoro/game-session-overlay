@@ -95,7 +95,7 @@ public partial class MainWindow
             if (frames[slot].ReadFailed)
             {
                 BackFromController(slot: null);
-                FeedbackText("Controller input is unavailable. Closing cancelled.");
+                FeedbackText("Controller input is unavailable. Confirmation cancelled.");
                 return false;
             }
             if (frames[slot].Connected)
@@ -104,7 +104,7 @@ public partial class MainWindow
         if ((closeControllerConnections & ~connections) != 0)
         {
             BackFromController(slot: null);
-            FeedbackText("Controller disconnected. Closing cancelled.");
+            FeedbackText("Controller disconnected. Confirmation cancelled.");
             return false;
         }
         closeControllerConnections |= connections;
