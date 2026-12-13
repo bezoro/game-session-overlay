@@ -163,7 +163,64 @@ fn neutral(pad: XINPUT_GAMEPAD) -> bool {
             .all(|v| v.unsigned_abs() < 12000)
 }
 
-// Never wait on the dispatcher. Two neutral samples avoid a one-poll gap.
+// A destination can sample the release later than our XInput reader. Keep
+// focus through a continuous quiet interval, restarting it on renewed input.
+const QUIET: Duration = Duration::from_millis(120);
+
+#[derive(Default)]
+struct Release {
+    since: Option<Duration>,
+}
+impl Release {
+    fn sample(&mut self, elapsed: Duration, clear: bool) -> bool {
+        if !clear {
+            self.since = None;
+            return false;
+        }
+        elapsed.saturating_sub(*self.since.get_or_insert(elapsed)) >= QUIET
+    }
+}
+
+fn quiet_controllers() -> bool {
+    let mut state = XINPUT_STATE::default();
+    (0..4).all(|i| match unsafe { XInputGetState(i, &mut state) } {
+        0 => neutral(state.Gamepad),
+        windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED => true,
+        _ => false,
+    })
+}
+
+// Workers only. Never launch or restore an application before this completes.
+fn wait_for_release(token: u32, owner: Option<usize>) -> bool {
+    let start = Instant::now();
+    let mut release = Release::default();
+    while start.elapsed() < Duration::from_secs(3) {
+        if desktop::GENERATION.load(Ordering::Acquire) != token
+            || owner.is_some_and(|h| !focused(h as HWND))
+        {
+            return false;
+        }
+        if release.sample(start.elapsed(), quiet_controllers()) {
+            log(&format!(
+                "controller neutral before handoff wait_ms={}",
+                start.elapsed().as_millis()
+            ));
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    false
+}
+
+pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
+    if wait_for_release(token, Some(owner)) {
+        Ok(())
+    } else {
+        Err("Switch cancelled. Release the controller and try again.".into())
+    }
+}
+
+// Never wait on the dispatcher.
 pub fn dismiss(window: WebviewWindow) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
@@ -172,19 +229,7 @@ pub fn dismiss(window: WebviewWindow) {
     desktop::invalidate();
     let token = desktop::GENERATION.load(Ordering::Acquire);
     std::thread::spawn(move || {
-        let mut released = false;
-        let mut previous_clear = false;
-        for _ in 0..75 {
-            let mut state = XINPUT_STATE::default();
-            let clear = (0..4)
-                .all(|i| unsafe { XInputGetState(i, &mut state) != 0 } || neutral(state.Gamepad));
-            if clear && previous_clear {
-                released = true;
-                break;
-            }
-            previous_clear = clear;
-            std::thread::sleep(Duration::from_millis(16));
-        }
+        let released = wait_for_release(token, None);
         let _ = window.clone().run_on_main_thread(move || {
             if desktop::GENERATION.load(Ordering::Acquire) == token {
                 if !released {
@@ -218,4 +263,19 @@ fn foreground_alone_cannot_enable_navigation() {
     assert!(!confirmed(false, true, false));
     assert!(!confirmed(true, false, false));
     assert!(confirmed(true, true, false));
+}
+
+#[test]
+fn steam_handoff_requires_continuous_release() {
+    let mut release = Release::default();
+    for ms in [0, 16, 120, 500] {
+        assert!(!release.sample(Duration::from_millis(ms), false));
+    }
+    for ms in [510, 526, 600] {
+        assert!(!release.sample(Duration::from_millis(ms), true));
+    }
+    assert!(!release.sample(Duration::from_millis(610), false));
+    assert!(!release.sample(Duration::from_millis(620), true));
+    assert!(!release.sample(Duration::from_millis(739), true));
+    assert!(release.sample(Duration::from_millis(740), true));
 }

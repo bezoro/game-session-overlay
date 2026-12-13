@@ -124,7 +124,11 @@ pub async fn act(
     token: u32,
 ) -> Result<(), String> {
     let focus = matches!(op, Operation::Focus);
+    let owner = handle(&window) as usize;
     let target = worker(move || {
+        if focus {
+            super::focus::before_switch(token, owner)?;
+        }
         let t = targets::discover()?
             .into_iter()
             .find(|w| w.id == id)
@@ -211,8 +215,10 @@ pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn launch(action: String, token: u32) -> Result<(), String> {
+pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result<(), String> {
+    let owner = handle(&window) as usize;
     worker(move || {
+        focus::before_switch(token, owner)?;
         let uri = match action.as_str() {
             "Steam" => "steam://open/bigpicture",
             "Playnite" => {
