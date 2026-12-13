@@ -110,3 +110,107 @@ mod tests {
             .eq_ignore_ascii_case("Playnite.FullscreenApp.exe"));
     }
 }
+
+// Moving a borderless window changes its bounds, not the game's render settings.
+pub fn bring_here(id: Identity, owner: usize, permitted: impl Fn() -> bool) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let h = id.handle() as HWND;
+        let dest = MonitorFromWindow(owner as HWND, MONITOR_DEFAULTTONULL);
+        let src = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+        if dest.is_null() || src.is_null() {
+            return Err("Display unavailable.".into());
+        }
+        if src == dest {
+            return Ok(());
+        }
+        if IsIconic(h) != 0 || IsZoomed(h) != 0 {
+            return Err("Restore the window before moving it.".into());
+        }
+        let mut from = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut to = from;
+        let mut rect = RECT::default();
+        if GetMonitorInfoW(src, &mut from) == 0
+            || GetMonitorInfoW(dest, &mut to) == 0
+            || GetWindowRect(h, &mut rect) == 0
+        {
+            return Err("Window bounds unavailable.".into());
+        }
+        let (x, y, w, height) = placement(rect, from.rcMonitor, to.rcMonitor, to.rcWork);
+        if !permitted()
+            || !id.current()
+            || MonitorFromWindow(owner as HWND, MONITOR_DEFAULTTONULL) != dest
+        {
+            return Err("Session changed.".into());
+        }
+        if SetWindowPos(
+            h,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            height,
+            SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER,
+        ) == 0
+        {
+            return Err("Window move denied.".into());
+        }
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            if !permitted() || !id.current() {
+                break;
+            }
+            if MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == dest {
+                return Ok(());
+            }
+        }
+    }
+    Err("Move not confirmed. Check the application's display settings.".into())
+}
+
+fn placement(rect: RECT, from: RECT, to: RECT, work: RECT) -> (i32, i32, i32, i32) {
+    if rect.left == from.left
+        && rect.top == from.top
+        && rect.right == from.right
+        && rect.bottom == from.bottom
+    {
+        return (to.left, to.top, to.right - to.left, to.bottom - to.top);
+    }
+    let w = (rect.right - rect.left).min(work.right - work.left);
+    let h = (rect.bottom - rect.top).min(work.bottom - work.top);
+    (
+        work.left + (work.right - work.left - w) / 2,
+        work.top + (work.bottom - work.top - h) / 2,
+        w,
+        h,
+    )
+}
+
+#[test]
+fn move_borderless_to_tv_and_center_regular_windows() {
+    let from = RECT {
+        left: 640,
+        top: 2160,
+        right: 3200,
+        bottom: 3600,
+    };
+    let tv = RECT {
+        left: 0,
+        top: 0,
+        right: 3840,
+        bottom: 2160,
+    };
+    let work = RECT { bottom: 2100, ..tv };
+    assert_eq!(placement(from, from, tv, work), (0, 0, 3840, 2160));
+    let small = RECT {
+        left: 640,
+        top: 2160,
+        right: 1640,
+        bottom: 2660,
+    };
+    assert_eq!(placement(small, from, tv, work), (1420, 800, 1000, 500));
+}

@@ -104,7 +104,17 @@
         clearTimeout(timer);
         timer = window.setTimeout(() => (message = ""), 3200);
     }
+    const displays = {
+        primary: "Primary display",
+        game: "Follow game",
+        active: "Active window",
+    } as const;
+    let placement = $derived(profile.placement ?? "primary");
     function save() {
+        if (native)
+            invoke("guide_display", {
+                placement: profile.placement ?? "primary",
+            }).catch(notify);
         localStorage.setItem("profiles.v1", JSON.stringify(profiles));
         if (native)
             invoke("set_side", { right: profile.side === "Right" }).catch(
@@ -296,6 +306,7 @@
     async function act(t: Target, op: Operation) {
         try {
             if (session.demo) {
+                if (op === "bring") notify("Move to this display · Demo");
                 if (op === "close")
                     session.windows = session.windows.filter(
                         (x) => x.id !== t.id,
@@ -316,7 +327,11 @@
             } else {
                 await desktop.act(t.id, op, session.generation);
                 if (op === "focus") return;
-                notify("Window request sent");
+                notify(
+                    op === "bring"
+                        ? "Window is on this display"
+                        : "Window request sent",
+                );
             }
             if (op === "close") changeTab(tab);
             await refresh();
@@ -572,7 +587,7 @@
             }));
         time();
         Object.assign(window, { nativeShow: show, nativeKey: controller });
-        if (native) invoke("ready").catch(notify);
+        if (native) invoke("ready", { placement }).catch(notify);
         else show();
         const interval = setInterval(() => {
             time();
@@ -714,6 +729,9 @@
                         <Headphones />Audio sessions<ChevronRight />
                     </button>
                     <h3>Window</h3>
+                    <button class="row" onclick={() => act(t, "bring")}>
+                        <Monitor />Move to this display
+                    </button>
                     <div class="pair">
                         <button
                             onclick={() =>
@@ -779,6 +797,27 @@
                     >
                         <Headphones />Windows sound settings<ChevronRight />
                     </button>
+                {:else if page === "Guide display"}
+                    <h2>Guide display</h2>
+                    <p>
+                        Choose where Guide opens the overlay for this profile.
+                        The game stays on its own display.
+                    </p>
+                    {#each Object.keys(displays) as key}
+                        {@const option = key as keyof typeof displays}
+                        <button
+                            class="row"
+                            onclick={() => {
+                                profile.placement = option;
+                                save();
+                                back();
+                            }}
+                        >
+                            <Monitor />{displays[
+                                option
+                            ]}{#if placement === option}<Check />{/if}
+                        </button>
+                    {/each}
                 {:else if page === "Appearance"}
                     <h2>{page}</h2>
                     {#each ["#ffc038", "#82cffc", "#75e5b6"] as accent, i}
@@ -1026,6 +1065,11 @@
                             </div>{/each}
                     </div>
                     <h3>Display</h3>
+                    <button class="row" onclick={() => go("Guide display")}>
+                        <Monitor />Guide display<small>
+                            {displays[placement]}
+                        </small><ChevronRight />
+                    </button>
                     <button class="row" onclick={() => go("Preferences")}>
                         <Monitor />Panel side<small>
                             {profile.side}

@@ -109,6 +109,7 @@ pub async fn playback(
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Focus,
+    Bring,
     Minimize,
     Maximize,
     Restore,
@@ -139,6 +140,9 @@ pub async fn act(
         }
         unsafe {
             match op {
+                Operation::Bring => {
+                    display::bring_here(t.identity, owner, || permitted(token))?;
+                }
                 Operation::Close => {
                     if PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
                         return Err("Close request denied.".into());

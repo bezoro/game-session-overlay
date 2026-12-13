@@ -1,6 +1,7 @@
 export type Profile = {
     name: string;
     side: "Left" | "Right";
+    placement?: "primary" | "game" | "active";
     scale: number;
     accent: string;
 };
@@ -25,6 +26,9 @@ export function load() {
             data?.profiles?.some((p: Profile) => p.name === data.active) &&
             data.profiles.every(
                 (p: Profile) =>
+                    ["primary", "game", "active"].includes(
+                        p.placement ?? "primary",
+                    ) &&
                     typeof p.name === "string" &&
                     ["Left", "Right"].includes(p.side) &&
                     [100, 115, 130, 150].includes(p.scale) &&

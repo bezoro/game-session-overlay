@@ -68,6 +68,11 @@ try {
         "41%",
     );
     await key("x");
+    await click("Move to this display");
+    assert.match(
+        await p.locator("aside").textContent(),
+        /Move to this display/,
+    );
     await click("Close window…");
     assert.equal(
         await p.evaluate(() => document.activeElement.textContent.trim()),
@@ -76,6 +81,12 @@ try {
     await key("Escape");
     await key("Escape");
     await click("System");
+    await p.getByRole("button", { name: /Guide display/ }).click();
+    await click("Follow game");
+    assert.match(
+        await p.getByRole("button", { name: /Guide display/ }).textContent(),
+        /Follow game/,
+    );
     await click("Delete Desktop");
     await click("Cancel");
     assert.equal(await p.locator(".tile").count(), 2);

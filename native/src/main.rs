@@ -79,7 +79,22 @@ fn budget(w: &WebviewWindow, low: bool) {
         }
     });
 }
-fn open(w: &WebviewWindow, preferred: Option<Identity>) {
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Placement {
+    Primary,
+    Game,
+    Active,
+}
+
+static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::Primary);
+
+#[tauri::command]
+fn guide_display(placement: Placement) {
+    *PLACEMENT.lock().unwrap() = placement;
+}
+
+fn open(w: &WebviewWindow, preferred: Option<Identity>, primary: bool) {
     if focus::closing() {
         return;
     }
@@ -100,7 +115,7 @@ fn open(w: &WebviewWindow, preferred: Option<Identity>) {
         }
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
-        let monitor = if flag("--primary") {
+        let monitor = if primary || flag("--primary") {
             MonitorFromPoint(
                 windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
                 MONITOR_DEFAULTTOPRIMARY,
@@ -201,13 +216,13 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, preferred: Option<Identity>) {
+fn toggle(w: &WebviewWindow, preferred: Option<Identity>, primary: bool) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
             conceal(window)
         } else {
-            open(&window, preferred)
+            open(&window, preferred, primary)
         }
     });
 }
@@ -227,7 +242,7 @@ fn shortcuts(w: WebviewWindow) {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w, None)
+                    toggle(&w, None, false)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -298,12 +313,14 @@ fn controller(w: WebviewWindow) {
             }
             let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
             if held && !down && found.is_some() {
-                let preferred = if IsWindowVisible(h) == 0 && !flag("--primary") {
-                    display::guide_target(GetForegroundWindow() as usize, &mut last_display)
-                } else {
-                    None
-                };
-                toggle(&w, preferred)
+                let placement = *PLACEMENT.lock().unwrap();
+                let preferred =
+                    if IsWindowVisible(h) == 0 && !matches!(placement, Placement::Active) {
+                        display::guide_target(GetForegroundWindow() as usize, &mut last_display)
+                    } else {
+                        None
+                    };
+                toggle(&w, preferred, matches!(placement, Placement::Primary))
             }
             held = down;
             let k = if found.is_some() {
@@ -332,10 +349,11 @@ fn controller(w: WebviewWindow) {
     }
 }
 #[tauri::command]
-fn ready(window: WebviewWindow) {
+fn ready(window: WebviewWindow, placement: Placement) {
+    guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window, None);
+        open(&window, None, false);
         return;
     }
     log("ready");
@@ -350,13 +368,13 @@ fn ready(window: WebviewWindow) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if !flag("--startup") {
-        open(&window, None);
+        open(&window, None, false);
     }
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window, None);
+                toggle(&window, None, false);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);
@@ -404,6 +422,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ready,
+            guide_display,
             frame,
             conceal,
             quit,

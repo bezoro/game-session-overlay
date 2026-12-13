@@ -37,7 +37,14 @@ export interface Media {
 }
 export type Transport = "play" | "pause" | "next" | "previous";
 export type Operation =
-    "focus" | "minimize" | "maximize" | "restore" | "pin" | "unpin" | "close";
+    | "bring"
+    | "focus"
+    | "minimize"
+    | "maximize"
+    | "restore"
+    | "pin"
+    | "unpin"
+    | "close";
 export const desktop = {
     session: () => invoke<Session>("session"),
     act: (id: string, op: Operation, token: number) =>
