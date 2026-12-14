@@ -30,7 +30,7 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 | [ ] Return to recent apps | Partial | Verify [Recent](../src/ApolloOverlay/Session/RecentWindows.cs), Previous window and clearing selection. Only successful switches should populate the five-entry history. |
 | [ ] Customize quick access | Partial | Steam Big Picture and Playnite exist. Restore configured Playnite path, Task View, Game Bar and [ordering and visibility](../src/ApolloOverlay/Settings/SessionHubSettings.cs). Test without a running game and after restart. |
 | [ ] Control media | Partial | [Playback](src/media.rs) binds transport to the observed session. Restore source selection and command availability. Switch between two tabs from one browser before pressing Pause and verify neither stale nor unavailable commands affect the new source. |
-| [ ] Capture screenshots | Partial | Windows clipping opens. Restore [monitor capture and gallery](../src/ApolloOverlay/Session/ScreenCaptures.cs). Verify selected display, no overlay in the image, gallery navigation and image preview. |
+| [ ] Capture screenshots | Partial | Native PNG capture and a 96-image gallery are available. WPF capture history remains separate. Verify selected display, no overlay in the image, gallery navigation and image preview. |
 | [ ] Enter text from the couch | Partial | Windows OSK opens. Restore [targeted text entry](../src/ApolloOverlay/Session/SessionTextEntry.cs). Test accents, emoji, focus change and cancellation in an owned editor without implicit Enter. |
 
 ## 3. Preserve settings and installed behavior

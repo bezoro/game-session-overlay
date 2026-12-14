@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod captures;
 mod cursor;
 mod desktop;
 mod display;
@@ -755,6 +756,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready,
+            desktop::capture_display,
+            captures::gallery,
+            captures::preview,
             guide_display,
             displays,
             controller_cursor,

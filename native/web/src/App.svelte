@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Playback } from "./desktop";
     import { onMount, tick } from "svelte";
+    import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
         ArrowLeft,
@@ -772,7 +773,7 @@
             return;
         }
         const started = epoch;
-        invoke("launch", { action, token: session.generation })
+        invoke(action === "Screenshot" ? "capture_display" : "launch", { action, token: session.generation })
             .then(() => {
                 if (started === epoch) markHidden();
             })
@@ -1252,6 +1253,10 @@
                     >
                         <X />Close window…
                     </button>
+                {:else if page === "Screenshots"}
+                    {#if !hidden}
+                        <Gallery demo={session.demo} capture={() => launch("Screenshot")} />
+                    {/if}
                 {:else if page === "Media sources"}
                     <h2>Media sources</h2>
                     <button class="row" onclick={() => chooseSource(null)}>
@@ -1678,7 +1683,7 @@
                             </span>
                         </button>{/if}
                     <div class="pair separated">
-                        <button onclick={() => launch("Screenshot")}>
+                        <button onclick={() => go("Screenshots")}>
                             <Camera />Screenshot
                         </button><button onclick={() => launch("Keyboard")}>
                             <Keyboard />Keyboard

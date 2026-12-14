@@ -41,6 +41,13 @@ try {
         }
     }
     await click("Session");
+    await click("Screenshot");
+    await p.getByAltText("Screenshot preview").waitFor();
+    await click("Older");
+    assert.match(await p.locator(".caption").textContent(), /2 \/ 2/);
+    await click("Newer");
+    assert.match(await p.locator(".caption").textContent(), /1 \/ 2/);
+    await p.keyboard.press("Escape");
     await click("Mute Game volume");
     assert.equal(
         await p.getByRole("slider").getAttribute("aria-valuetext"),
@@ -326,7 +333,7 @@ try {
                     }
                     await new Promise((r) => (window.finishPlayback = r));
                 }
-                if (cmd === "launch" || cmd === "microphone" || args?.request) {
+                if (cmd === "capture_display" || cmd === "launch" || cmd === "microphone" || args?.request) {
                     await new Promise((resolve) => finish.push(resolve));
                     if (cmd === "microphone") return { id: "mic", muted: true };
                     return {
@@ -350,6 +357,7 @@ try {
     const mic = live.getByLabel("Microphone", { exact: true });
     await mic.click();
     await live.getByRole("button", { name: "Screenshot" }).click();
+    await live.getByRole("button", { name: "Capture this display" }).click();
     await live.keyboard.press("Escape");
     await live.evaluate(() => window.nativeShow());
     await live.evaluate(() => window.finishOldCommands());

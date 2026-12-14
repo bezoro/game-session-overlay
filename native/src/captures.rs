@@ -1,0 +1,309 @@
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::Ordering,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::Foundation::RECT;
+
+static RESULT: Mutex<Option<&'static str>> = Mutex::new(None);
+fn folder(window: &WebviewWindow) -> Result<PathBuf, String> {
+    Ok(window
+        .app_handle()
+        .path()
+        .picture_dir()
+        .map_err(|e| e.to_string())?
+        .join("Game Session Overlay"))
+}
+fn valid_id(id: &str) -> bool {
+    id.len() == 13 && id.bytes().all(|b| b.is_ascii_digit())
+}
+fn list(dir: &std::path::Path) -> Result<Vec<String>, String> {
+    let files = match fs::read_dir(dir) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut ids = Vec::new();
+    for f in files.flatten() {
+        let name = f.file_name();
+        if let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("gso-"))
+            .and_then(|s| s.strip_suffix(".png"))
+            .filter(|s| valid_id(s))
+        {
+            if f.file_type().is_ok_and(|t| t.is_file()) {
+                ids.push(id.to_owned());
+            }
+        }
+    }
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.truncate(96);
+    Ok(ids)
+}
+
+#[tauri::command]
+pub async fn gallery(window: WebviewWindow) -> Result<(Vec<String>, Option<&'static str>), String> {
+    let dir = folder(&window)?;
+    tauri::async_runtime::spawn_blocking(move || Ok((list(&dir)?, *RESULT.lock().unwrap())))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn preview(window: WebviewWindow, id: String) -> Result<String, String> {
+    if !valid_id(&id) {
+        return Err("Invalid capture.".into());
+    }
+    let path = folder(&window)?.join(format!("gso-{id}.png"));
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        let bytes = thumbnail(std::io::BufReader::new(file))?;
+        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// Decode one row at a time so a 4K original never crosses the WebView bridge.
+fn thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec<u8>, String> {
+    let mut reader = png::Decoder::new(input)
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let info = reader.info();
+    let (w, h) = (info.width, info.height);
+    if info.interlaced
+        || info.color_type != png::ColorType::Rgb
+        || info.bit_depth != png::BitDepth::Eight
+        || w > 16384
+        || h > 16384
+        || u64::from(w) * u64::from(h) > 34_000_000
+    {
+        return Err("Unsupported screenshot".into());
+    }
+    let step = w.max(h).div_ceil(1280);
+    let mut pixels = Vec::new();
+    for y in 0..h {
+        let row = reader
+            .next_row()
+            .map_err(|e| e.to_string())?
+            .ok_or("Missing image row")?;
+        if y % step == 0 {
+            for pixel in row.data().chunks_exact(3).step_by(step as usize) {
+                pixels.extend_from_slice(pixel);
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    encode(&mut bytes, w.div_ceil(step), h.div_ceil(step), &pixels)?;
+    Ok(bytes)
+}
+
+pub struct Request {
+    owner: usize,
+    target: Identity,
+    monitor: usize,
+    bounds: RECT,
+    dir: PathBuf,
+}
+fn bounds(monitor: usize) -> Result<RECT, String> {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as _,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(monitor as _, &mut info) } == 0 {
+        return Err("Display unavailable.".into());
+    }
+    Ok(info.rcMonitor)
+}
+impl Request {
+    pub fn prepare(window: &WebviewWindow) -> Result<Self, String> {
+        let owner = handle(window);
+        let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONULL) } as usize;
+        let target = PREV.lock().unwrap().ok_or("No previous window.")?;
+        Ok(Self {
+            owner: owner as usize,
+            target,
+            monitor,
+            bounds: bounds(monitor)?,
+            dir: folder(window)?,
+        })
+    }
+    pub fn finish(self, token: u32, released: bool) {
+        *RESULT.lock().unwrap() = Some("Saving screenshot…");
+        std::thread::spawn(move || {
+            let result = if released {
+                self.save(token)
+            } else {
+                Err("Input timeout".into())
+            };
+            *RESULT.lock().unwrap() = Some(if result.is_ok() {
+                "Screenshot saved"
+            } else {
+                "Capture failed · Check display and window focus"
+            });
+        });
+    }
+    fn ready(&self, token: u32) -> bool {
+        let r = self.bounds;
+        desktop::GENERATION.load(Ordering::Acquire) == token
+            && self.target.current()
+            && unsafe {
+                IsWindowVisible(self.owner as _) == 0
+                    && GetForegroundWindow() as usize == self.target.handle()
+            }
+            && bounds(self.monitor).is_ok_and(|now| {
+                (now.left, now.top, now.right, now.bottom) == (r.left, r.top, r.right, r.bottom)
+            })
+    }
+    fn save(&self, token: u32) -> Result<(), String> {
+        for _ in 0..20 {
+            if self.ready(token) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if unsafe { DwmFlush() } < 0 || !self.ready(token) {
+            return Err("Session changed".into());
+        }
+        let r = self.bounds;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let pixels = read_pixels(r, w, h)?;
+        if !self.ready(token) {
+            return Err("Session changed".into());
+        }
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let temp = self.dir.join(format!("gso-{id}.tmp"));
+        let file = fs::File::create_new(&temp).map_err(|e| e.to_string())?;
+        let result = encode(file, w as u32, h as u32, &pixels).and_then(|_| {
+            fs::rename(&temp, self.dir.join(format!("gso-{id}.png"))).map_err(|e| e.to_string())
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
+}
+
+fn encode(file: impl std::io::Write, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
+    let mut encoder = png::Encoder::new(file, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())
+}
+
+fn read_pixels(r: RECT, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    if w <= 0 || h <= 0 || i64::from(w) * i64::from(h) > 34_000_000 {
+        return Err("Invalid display size".into());
+    }
+    unsafe {
+        let screen = GetDC(null_mut());
+        if screen.is_null() {
+            return Err("Desktop unavailable".into());
+        }
+        let dc = CreateCompatibleDC(screen);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        };
+        let mut data = null_mut();
+        let bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut data, null_mut(), 0);
+        let mut pixels = Vec::new();
+        if !dc.is_null() && !bitmap.is_null() && !data.is_null() {
+            let old = SelectObject(dc, bitmap);
+            if !old.is_null() {
+                if BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT) != 0
+                    && GdiFlush() != 0
+                {
+                    // The top-down DIB owns the BGRA bytes until DeleteObject.
+                    let bytes = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
+                    pixels.reserve((w * h * 3) as usize);
+                    for p in bytes.chunks_exact(4) {
+                        pixels.extend_from_slice(&[p[2], p[1], p[0]]);
+                    }
+                }
+                SelectObject(dc, old);
+            }
+        }
+        if !dc.is_null() {
+            DeleteDC(dc);
+        }
+        if !bitmap.is_null() {
+            DeleteObject(bitmap);
+        }
+        ReleaseDC(null_mut(), screen);
+        if pixels.is_empty() {
+            Err("Desktop copy failed".into())
+        } else {
+            Ok(pixels)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gallery_only_accepts_capture_names() {
+        for invalid in [
+            "../1234567890",
+            "1234567890123.png",
+            "123456789012",
+            "12345678901:2",
+        ] {
+            assert!(!valid_id(invalid));
+        }
+        let dir = env::temp_dir().join(format!("gso-gallery-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for name in [
+            "gso-1700000000000.png",
+            "gso-1700000000001.png",
+            "gso-1700000000002.tmp",
+            "other.png",
+        ] {
+            fs::File::create_new(dir.join(name)).unwrap();
+        }
+        assert_eq!(list(&dir).unwrap(), ["1700000000001", "1700000000000"]);
+        for file in fs::read_dir(&dir).unwrap() {
+            fs::remove_file(file.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn preview_preserves_rgb_and_samples_odd_dimensions() {
+        let mut png = Vec::new();
+        let pixels = [255, 30, 15].repeat(2561 * 3);
+        encode(&mut png, 2561, 3, &pixels).unwrap();
+        let small = thumbnail(std::io::Cursor::new(png)).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(small))
+            .read_info()
+            .unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (854, 1));
+        assert_eq!(
+            reader.next_row().unwrap().unwrap().data(),
+            [255, 30, 15].repeat(854)
+        );
+        assert!(thumbnail(std::io::Cursor::new([0; 10])).is_err());
+    }
+}

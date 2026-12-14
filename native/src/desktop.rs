@@ -339,6 +339,20 @@ pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn capture_display(window: WebviewWindow, token: u32) -> Result<(), String> {
+    let owner = handle(&window) as usize;
+    if !owns_dispatch(token, owner) {
+        return Err("Session changed.".into());
+    }
+    let request = captures::Request::prepare(&window)?;
+    if !owns_dispatch(token, owner) {
+        return Err("Session changed.".into());
+    }
+    focus::dismiss_for_capture(window, request);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result<(), String> {
     let yield_to_launcher = matches!(
         action.as_str(),
@@ -376,7 +390,7 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
                 return Ok(());
             }
             "Sound settings" => "ms-settings:sound",
-            "Screenshot" => "ms-screenclip:",
+
             "Keyboard" => "osk.exe",
             _ => return Err("Unknown action".to_owned()),
         };

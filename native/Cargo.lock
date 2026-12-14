@@ -863,6 +863,8 @@ dependencies = [
 name = "game-session-overlay"
 version = "0.0.0"
 dependencies = [
+ "base64 0.21.7",
+ "png",
  "serde",
  "serde_json",
  "tauri",

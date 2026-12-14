@@ -280,19 +280,24 @@ pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
 
 // Never wait on the dispatcher.
 pub fn dismiss(window: WebviewWindow) {
-    dismiss_to(window, None, false)
+    dismiss_to(window, AfterHide::Return)
 }
 pub fn dismiss_with_steam(window: WebviewWindow, id: Identity, binding: steam::Shortcut) {
-    dismiss_to(window, Some((id, binding)), false)
+    dismiss_to(window, AfterHide::Steam(id, binding))
 }
 pub fn exit_after_release(window: WebviewWindow) {
-    dismiss_to(window, None, true)
+    dismiss_to(window, AfterHide::Exit)
 }
-fn dismiss_to(
-    window: WebviewWindow,
-    steam_target: Option<(Identity, steam::Shortcut)>,
-    exit: bool,
-) {
+pub fn dismiss_for_capture(window: WebviewWindow, request: captures::Request) {
+    dismiss_to(window, AfterHide::Capture(request))
+}
+enum AfterHide {
+    Return,
+    Steam(Identity, steam::Shortcut),
+    Exit,
+    Capture(captures::Request),
+}
+fn dismiss_to(window: WebviewWindow, action: AfterHide) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -309,11 +314,13 @@ fn dismiss_to(
                 }
                 let app = window.app_handle().clone();
                 super::finish_hide(window);
-                if exit {
+                if matches!(action, AfterHide::Exit) {
                     app.exit(0);
                 }
-                if released {
-                    if let Some((id, binding)) = steam_target {
+                if let AfterHide::Capture(request) = action {
+                    request.finish(token, released);
+                } else if let AfterHide::Steam(id, binding) = action {
+                    if released {
                         std::thread::spawn(move || {
                             if let Err(e) = steam::request(id, token, binding) {
                                 log(&e)

@@ -57,3 +57,7 @@ Guide is tracked independently per XInput slot. A fresh input from a neutral con
 ### Choosing media
 
 Select the cover in Session to view Windows media sessions. Choose a player to keep controlling it while another player becomes active. **Follow Windows** resumes automatic selection. A disappeared source cancels pending commands. Each source controls which transport buttons are enabled.
+
+### Screenshots
+
+Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to see the result and browse the latest 96 captures. Older files stay on disk. WPF history is unchanged. Protected content and exclusive fullscreen applications may produce blank images.
