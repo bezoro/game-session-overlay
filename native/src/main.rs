@@ -379,6 +379,94 @@ fn guide_needs_a_fresh_short_press() {
     assert!(!press.sample(start + Duration::from_secs(5), false));
 }
 
+// Only the input reader writes this slot. Battery reads follow the same pad.
+static ACTIVE_PAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4);
+
+#[derive(Default)]
+struct Slot {
+    connected: bool,
+    neutral: bool,
+    guide: GuidePress,
+}
+
+#[derive(Default)]
+struct Pads {
+    slots: [Slot; 4],
+    owner: Option<u32>,
+}
+
+impl Pads {
+    // A pad must first supply a neutral sample before a fresh input can take over.
+    // A Guide release belongs only to the same continuously connected slot.
+    fn sample(
+        &mut self,
+        now: Instant,
+        states: &[Option<XINPUT_GAMEPAD>; 4],
+        active: bool,
+    ) -> (Option<u32>, bool, bool) {
+        let mut guide = None;
+        let mut activity = None;
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let Some(pad) = states[i] else {
+                *slot = Slot::default();
+                continue;
+            };
+            slot.connected = true;
+            let down = pad.wButtons & 1024 != 0;
+            if slot.guide.sample(now, down) {
+                guide.get_or_insert(i as u32);
+            }
+            let quiet = direction(pad).is_empty()
+                && pad.bLeftTrigger < 30
+                && pad.bRightTrigger < 30
+                && !down;
+            if active && slot.neutral && !quiet && !down {
+                activity.get_or_insert(i as u32);
+            }
+            slot.neutral = quiet;
+        }
+        let previous = self.owner.filter(|i| states[*i as usize].is_some());
+        let owner = guide
+            .or(activity)
+            .or(previous)
+            .or_else(|| states.iter().position(Option::is_some).map(|v| v as u32));
+        self.owner = owner;
+        (
+            owner,
+            guide.is_some(),
+            activity.is_some() && owner == activity && guide.is_none(),
+        )
+    }
+}
+
+#[test]
+fn other_pad_can_open_and_take_over_without_inheriting_a_press() {
+    let now = Instant::now();
+    let mut pads = Pads::default();
+    let sample = |b| {
+        Some(XINPUT_GAMEPAD {
+            wButtons: b,
+            ..Default::default()
+        })
+    };
+    let mut values = [sample(0), sample(0), None, None];
+    assert_eq!(pads.sample(now, &values, false).0, Some(0));
+    values[1] = sample(1024);
+    pads.sample(now, &values, false);
+    values[1] = sample(0);
+    assert_eq!(pads.sample(now, &values, false), (Some(1), true, false));
+    values[0] = sample(4096);
+    assert_eq!(pads.sample(now, &values, true), (Some(0), false, true));
+    values[0] = sample(1024);
+    pads.sample(now, &values, true);
+    values[0] = None;
+    assert_eq!(pads.sample(now, &values, true), (Some(1), false, false));
+    values[0] = sample(1024);
+    pads.sample(now, &values, true);
+    values[0] = sample(0);
+    assert!(!pads.sample(now, &values, true).1);
+}
+
 fn controller(w: WebviewWindow) {
     unsafe {
         let h = handle(&w);
@@ -393,7 +481,8 @@ fn controller(w: WebviewWindow) {
         let mut last = "";
         let mut trigger = 0;
         let mut trigger_ready = false;
-        let mut press = GuidePress::default();
+        let mut pads = Pads::default();
+        let mut probe = Instant::now();
         let mut last_display = None;
         let mut connected = None;
         let mut armed = false;
@@ -404,6 +493,8 @@ fn controller(w: WebviewWindow) {
                 let _ = w.eval("window.nativeMouse()");
             }
             if !active && !guide {
+                pads = Pads::default();
+                probe = Instant::now();
                 trigger_ready = false;
                 if trigger != 0 {
                     trigger = 0;
@@ -417,21 +508,40 @@ fn controller(w: WebviewWindow) {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
-            let mut input = XINPUT_STATE::default();
-            let found = (0..4).find(|&i| read(i, &mut input) == 0);
+            let now = Instant::now();
+            let discover = now >= probe;
+            if discover {
+                probe = now + Duration::from_millis(400);
+            }
+            let states = std::array::from_fn(|i| {
+                if !discover && !pads.slots[i].connected {
+                    return None;
+                }
+                let mut input = XINPUT_STATE::default();
+                (read(i as u32, &mut input) == 0).then_some(input.Gamepad)
+            });
+            let (found, guide_released, fresh) = pads.sample(now, &states, active);
+            let gamepad = found.and_then(|i| states[i as usize]).unwrap_or_default();
             if connected != Some(found) {
-                trigger_ready = false;
-                armed = false;
-                press = GuidePress::default();
+                ACTIVE_PAD.store(found.unwrap_or(4), std::sync::atomic::Ordering::Release);
+                trigger_ready = fresh;
+                armed = fresh;
+                if trigger != 0 {
+                    trigger = 0;
+                    let _ = w.eval("window.nativePressure(0)");
+                }
                 if !last.is_empty() {
                     let _ = w.eval("window.nativeKey(null)");
                     last = "";
                 }
+                if active {
+                    let _ = w.eval("window.nativePadChanged?.()");
+                }
                 log(&format!("xinput={:?} guide_api={}", found, ext.is_some()));
                 connected = Some(found)
             }
-            let down = found.is_some() && input.Gamepad.wButtons & 1024 != 0;
-            if found.is_some() && press.sample(Instant::now(), down) {
+            let down = found.is_some() && gamepad.wButtons & 1024 != 0;
+            if guide_released {
                 let placement = PLACEMENT.lock().unwrap().clone();
                 let foreground = GetForegroundWindow() as usize;
                 let destination = if IsWindowVisible(h) != 0 {
@@ -449,7 +559,7 @@ fn controller(w: WebviewWindow) {
                 toggle(&w, destination, found)
             }
             let k = if found.is_some() {
-                direction(input.Gamepad)
+                direction(gamepad)
             } else {
                 ""
             };
@@ -458,8 +568,8 @@ fn controller(w: WebviewWindow) {
             } else if k.is_empty() {
                 armed = true
             }
-            let left = input.Gamepad.bLeftTrigger;
-            let right = input.Gamepad.bRightTrigger;
+            let left = gamepad.bLeftTrigger;
+            let right = gamepad.bRightTrigger;
             if !armed || !k.is_empty() || (left >= 30 && right >= 30) {
                 trigger_ready = false;
             } else if left < 20 && right < 20 {

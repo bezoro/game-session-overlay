@@ -937,6 +937,7 @@
         Object.assign(window, {
             nativeShow: show,
             nativeKey: controller,
+            nativePadChanged: refresh,
             nativePressure,
             nativeMouse: () => {
                 pad = false;

@@ -37,19 +37,42 @@ fn battery_label(kind: u8, level: u8) -> &'static str {
         _ => "Battery unavailable",
     }
 }
-fn battery() -> Option<String> {
-    for index in 0..4 {
-        let mut state = XINPUT_STATE::default();
-        if unsafe { XInputGetState(index, &mut state) } != 0 {
-            continue;
-        }
-        let mut info = XINPUT_BATTERY_INFORMATION::default();
-        if unsafe { XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut info) } != 0 {
-            return Some("Battery unavailable".into());
-        }
-        return Some(battery_label(info.BatteryType, info.BatteryLevel).into());
+fn read_battery(index: u32) -> Option<&'static str> {
+    let mut state = XINPUT_STATE::default();
+    if unsafe { XInputGetState(index, &mut state) } != 0 {
+        return None;
     }
-    None
+    let mut info = XINPUT_BATTERY_INFORMATION::default();
+    if unsafe { XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut info) } != 0 {
+        return Some("Battery unavailable");
+    }
+    Some(battery_label(info.BatteryType, info.BatteryLevel))
+}
+
+fn battery_for(active: u32, read: impl Fn(u32) -> Option<&'static str>) -> Option<&'static str> {
+    if active < 4 {
+        read(active)
+    } else {
+        (0..4).find_map(read)
+    }
+}
+
+fn battery() -> Option<String> {
+    let active = ACTIVE_PAD.load(Ordering::Acquire);
+    let level = battery_for(active, read_battery)?;
+    (active == ACTIVE_PAD.load(Ordering::Acquire)).then(|| level.to_owned())
+}
+
+#[test]
+fn battery_follows_the_chosen_slot_and_never_substitutes_another_pad() {
+    let read = |i| match i {
+        0 => Some("Full"),
+        2 => Some("Low"),
+        _ => None,
+    };
+    assert_eq!(battery_for(4, read), Some("Full"));
+    assert_eq!(battery_for(2, read), Some("Low"));
+    assert_eq!(battery_for(1, read), None);
 }
 
 #[test]
