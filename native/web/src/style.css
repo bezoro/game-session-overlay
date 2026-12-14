@@ -266,7 +266,7 @@ main {
 .art {
     background:
         linear-gradient(90deg, #0b080be8, transparent 94%),
-        url(/landscape.png) center 30% / cover;
+        var(--game-art, url(/landscape.png)) center 30% / cover;
 }
 .hero,
 .banner {
@@ -668,3 +668,5 @@ html.padCursor * {
 .sourceMark svg { fill:none; width:.95em; height:.95em; }
 .song button:disabled { opacity:.35; }
 .recentTitle b { display:block; overflow-wrap:anywhere; }
+
+.switch > img { border-radius:.45em; }

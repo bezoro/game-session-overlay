@@ -56,6 +56,8 @@ pub struct Target {
     pub process: String,
     #[serde(skip)]
     pub game_library: bool,
+    #[serde(skip)]
+    pub executable: String,
     pub elevated: Option<bool>,
     pub minimized: bool,
     pub maximized: bool,
@@ -153,6 +155,7 @@ pub fn observe(handle: usize) -> Option<Target> {
             id: identity.key(),
             title: String::from_utf16_lossy(&caption[..count as usize]),
             process: name.rsplit('\\').next()?.to_owned(),
+            executable: name,
             elevated: elevation(process.0),
             minimized: IsIconic(h) != 0,
             maximized: IsZoomed(h) != 0,
@@ -216,6 +219,7 @@ mod tests {
                 id: identity.key(),
                 pid,
                 process: process.into(),
+                executable: process.into(),
                 title: process.into(),
                 game_library,
                 minimized,

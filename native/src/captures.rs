@@ -197,7 +197,12 @@ impl Request {
     }
 }
 
-fn encode(file: impl std::io::Write, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
+pub(super) fn encode(
+    file: impl std::io::Write,
+    w: u32,
+    h: u32,
+    pixels: &[u8],
+) -> Result<(), String> {
     let mut encoder = png::Encoder::new(file, w, h);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_compression(png::Compression::Fast);
@@ -207,6 +212,16 @@ fn encode(file: impl std::io::Write, w: u32, h: u32, pixels: &[u8]) -> Result<()
 }
 
 fn read_pixels(r: RECT, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    render_rgb(w, h, |screen, dc| unsafe {
+        BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT) != 0
+    })
+}
+
+pub(super) fn render_rgb(
+    w: i32,
+    h: i32,
+    draw: impl FnOnce(HDC, HDC) -> bool,
+) -> Result<Vec<u8>, String> {
     if w <= 0 || h <= 0 || i64::from(w) * i64::from(h) > 34_000_000 {
         return Err("Invalid display size".into());
     }
@@ -232,9 +247,7 @@ fn read_pixels(r: RECT, w: i32, h: i32) -> Result<Vec<u8>, String> {
         if !dc.is_null() && !bitmap.is_null() && !data.is_null() {
             let old = SelectObject(dc, bitmap);
             if !old.is_null() {
-                if BitBlt(dc, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT) != 0
-                    && GdiFlush() != 0
-                {
+                if draw(screen, dc) && GdiFlush() != 0 {
                     // The top-down DIB owns the BGRA bytes until DeleteObject.
                     let bytes = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
                     pixels.reserve((w * h * 3) as usize);

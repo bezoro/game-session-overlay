@@ -2,6 +2,7 @@
     import type { Playback } from "./desktop";
     import { onMount, tick } from "svelte";
     import KeyboardPanel from "./KeyboardPanel.svelte";
+    import AppIcon from "./AppIcon.svelte";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
@@ -90,6 +91,17 @@
             session.windows.find((x) => x.id === session.foreground),
         ),
         target = $derived(session.windows.find((x) => x.id === selected));
+    const bannerId = $derived(session.demo || hidden ? undefined : game?.id);
+    let banner = $state<string>();
+    $effect(() => {
+        const id = bannerId;
+        let active = true;
+        banner = undefined;
+        if (id) invoke<string | null>("artwork", {id, banner:true}).then(src => {
+            if (active && src) banner = "url(" + src + ")";
+        }).catch(() => {});
+        return () => { active = false; };
+    });
     let list = $derived(
         [...session.windows].sort(
             (a, b) => Number(b.id === game?.id) - Number(a.id === game?.id),
@@ -1215,7 +1227,7 @@
             >
                 {#if page === "Window options" && target}
                     {@const t = target}
-                    <div class="banner" class:art={game === t}>
+                    <div class="banner" class:art={game === t} style:--game-art={game === t ? banner : undefined}>
                         <h2>{appName(t)} {@render shield(t.elevated)}</h2>
                         <small>
                             {t.minimized
@@ -1674,7 +1686,7 @@
                     {#if game}
                         {@const t = game}
                         <button
-                            class="hero art"
+                            class="hero art" style:--game-art={banner}
                             onclick={() => act(t, "focus")}
                         >
                             {#if session.demo || session.steam}<span
@@ -1825,10 +1837,11 @@
                                     class="switch"
                                     onclick={() => act(t, "focus")}
                                 >
-                                    {#if t === game}<i class="thumb art"
-                                        ></i>{:else}<Brand
-                                            name={t.process.toLowerCase()}
-                                        />{/if}
+                                    {#if t === game && (banner || session.demo)}
+                                        <i class="thumb art" style:--game-art={banner}></i>
+                                    {:else}
+                                        <AppIcon id={t.id} name={t.process.toLowerCase()} demo={session.demo} />
+                                    {/if}
                                     <span>
                                         <b>
                                             {appName(t)}

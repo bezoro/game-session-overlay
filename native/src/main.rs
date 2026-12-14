@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod artwork;
 mod captures;
 mod cursor;
 mod desktop;
@@ -758,6 +759,7 @@ fn main() {
             ready,
             desktop::type_text,
             desktop::capture_display,
+            artwork::artwork,
             captures::gallery,
             captures::preview,
             guide_display,
