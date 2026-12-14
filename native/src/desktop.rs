@@ -183,12 +183,22 @@ pub async fn microphone(id: String, muted: bool, token: u32) -> Result<audio::Mi
     .await
 }
 #[tauri::command]
+pub async fn playback_sources(token: u32) -> Result<Vec<media::Media>, String> {
+    worker(move || {
+        media::sources(|| permitted(token)).map_err(|_| "Media sources unavailable.".into())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn playback(
+    selected: Option<String>,
     request: Option<(String, media::Transport)>,
     token: u32,
 ) -> Result<media::Media, String> {
     worker(move || {
-        media::session(request, || permitted(token)).map_err(|_| "No current media session.".into())
+        media::session(selected, request, || permitted(token))
+            .map_err(|_| "No current media session.".into())
     })
     .await
 }

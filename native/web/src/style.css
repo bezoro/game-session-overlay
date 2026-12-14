@@ -662,3 +662,9 @@ html.padCursor * {
 
 .recentTitle { min-width: 0; }
 .recentTitle small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.song .cover { position:relative; border-radius:.65em; padding:0; }
+.sourceMark { position:absolute; right:.22em; bottom:.22em; background:#111d; padding:.08em; border-radius:.4em; display:grid; }
+.sourceMark svg { fill:none; width:.95em; height:.95em; }
+.song button:disabled { opacity:.35; }
+.recentTitle b { display:block; overflow-wrap:anywhere; }

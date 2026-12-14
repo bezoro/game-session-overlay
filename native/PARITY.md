@@ -50,6 +50,8 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Implementation notes after the audit
 
+- Open Media sources from the player cover to choose a session or follow Windows. Playback controls honor per-session capabilities. Verify two active tabs from one browser and removal of the selected source.
+
 - Apps now shows Previous window and Recent when another eligible identity is live. The history is process-local and limited to five, with current titles resolved from fresh discovery. Test reuse of a handle and an interrupted switch.
 
 - The reader now tracks Guide independently for four slots and follows fresh activity for controller ownership and battery reporting. Test two physical controllers, a remote virtual controller and disconnect during navigation.

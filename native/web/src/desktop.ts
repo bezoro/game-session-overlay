@@ -39,6 +39,9 @@ export interface Mixer {
     microphone: { id: string; muted: boolean } | null;
 }
 export interface Media {
+    can_toggle?: boolean;
+    can_previous?: boolean;
+    can_next?: boolean;
     session_id: string;
     title: string;
     artist: string;
@@ -79,8 +82,17 @@ export const desktop = {
             muted,
             token,
         }),
-    media: (token: number, request?: [string, Transport]) =>
-        invoke<Media>("playback", { request: request ?? null, token }),
+    sources: (token: number) => invoke<Media[]>("playback_sources", { token }),
+    media: (
+        token: number,
+        request?: [string, Transport],
+        selected: string | null = null,
+    ) =>
+        invoke<Media>("playback", {
+            selected,
+            request: request ?? null,
+            token,
+        }),
     hide: () => invoke("conceal"),
     exit: () => invoke("quit"),
 };

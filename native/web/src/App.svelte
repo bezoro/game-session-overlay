@@ -446,12 +446,15 @@
                     })
                     .catch(() => {}),
                 desktop
-                    .media(now.generation)
+                    .media(now.generation, undefined, selectedSource)
                     .then((data) => {
                         if (acceptPlayback()) media = data;
                     })
                     .catch(() => {
-                        if (acceptPlayback()) media = null;
+                        if (acceptPlayback()) {
+                            media = null;
+                            selectedSource = null;
+                        }
                     }),
             ]);
         } catch (e) {
@@ -680,6 +683,58 @@
             writing.delete(key);
         }
     }
+    let sourceOptions = $state<Media[]>([]);
+    let selectedSource = $state<string | null>(null);
+    let sourceRevision = 0;
+    async function mediaPicker() {
+        if (playbackPending === epoch) return;
+        const opened = epoch,
+            serial = ++sourceRevision;
+        sourceOptions = [];
+        go("Media sources");
+        const options = session.demo
+            ? [
+                  fixture().media,
+                  {
+                      session_id: "second",
+                      title: "Field recordings",
+                      artist: "Browser",
+                      playing: false,
+                      can_previous: false,
+                      can_next: false,
+                  },
+              ]
+            : await desktop.sources(session.generation).catch(() => []);
+        if (
+            opened === epoch &&
+            page === "Media sources" &&
+            serial === sourceRevision
+        )
+            sourceOptions = options;
+    }
+    async function chooseSource(id: string | null) {
+        if (playbackPending === epoch) return;
+        const started = epoch;
+        playbackPending = started;
+        playbackRevision++;
+        try {
+            const next = session.demo
+                ? (sourceOptions.find((s) => s.session_id === id) ??
+                  fixture().media)
+                : await desktop.media(session.generation, undefined, id);
+            if (started !== epoch || page !== "Media sources") return;
+            selectedSource = id;
+            media = next;
+            await back();
+        } catch (error) {
+            if (started === epoch) notify(error);
+        } finally {
+            if (playbackPending === started) {
+                playbackPending = null;
+                playbackRevision++;
+            }
+        }
+    }
     async function transport(cmd: Transport) {
         if (!media || playbackPending === epoch) return;
         if (session.demo) {
@@ -693,10 +748,11 @@
         playbackPending = started;
         playbackRevision++;
         try {
-            const result = await desktop.media(session.generation, [
-                media.session_id,
-                cmd,
-            ]);
+            const result = await desktop.media(
+                session.generation,
+                [media.session_id, cmd],
+                selectedSource,
+            );
             if (started === epoch) media = result;
         } catch (e) {
             if (started === epoch) notify(e);
@@ -1179,6 +1235,28 @@
                     >
                         <X />Close window…
                     </button>
+                {:else if page === "Media sources"}
+                    <h2>Media sources</h2>
+                    <button class="row" onclick={() => chooseSource(null)}>
+                        <Music />Follow Windows{#if !selectedSource}<Check
+                            />{/if}
+                    </button>
+                    <h3>Available players</h3>
+                    {#each sourceOptions as source (source.session_id)}
+                        <button
+                            class="row"
+                            onclick={() => chooseSource(source.session_id)}
+                        >
+                            {#if source.playing}<Play />{:else}<Music />{/if}
+                            <span class="recentTitle">
+                                <b>{source.title}</b><small>
+                                    {source.artist}
+                                </small>
+                            </span>
+                            {#if selectedSource === source.session_id}<Check
+                                />{/if}
+                        </button>
+                    {:else}<p>No players found</p>{/each}
                 {:else if page === "Recent windows"}
                     <h2>Recent windows</h2>
                     {#each recent as t, i (t.id)}
@@ -1187,7 +1265,9 @@
                             <span class="recentTitle">
                                 <b>{appName(t)}</b>
                                 {#if t.minimized}<small>Minimized</small>
-                                {:else if t.title !== appName(t)}<small>{t.title}</small>{/if}
+                                {:else if t.title !== appName(t)}<small>
+                                        {t.title}
+                                    </small>{/if}
                             </span>
                             {#if !i}<small>Previous</small>{/if}
                         </button>
@@ -1636,9 +1716,16 @@
                         {/if}
                     {/each}
                     <div class="song" class:separated={media !== null}>
-                        {#if media}<i class="cover" class:album={session.demo}>
+                        {#if media}<button
+                                class="cover"
+                                class:album={session.demo}
+                                aria-label="Media sources"
+                                title="Media sources"
+                                onclick={mediaPicker}
+                            >
                                 {#if !session.demo}<Music />{/if}
-                            </i>
+                                <span class="sourceMark"><ChevronDown /></span>
+                            </button>
                             <div>
                                 <b>{media.title}</b><small>
                                     {media.artist}
@@ -1646,12 +1733,14 @@
                                 <div class="pair">
                                     <button
                                         aria-label="Previous"
+                                        disabled={media.can_previous === false}
                                         onclick={() => transport("previous")}
                                     >
                                         <SkipBack />
                                     </button>
                                     <button
                                         aria-label="Play or pause"
+                                        disabled={media.can_toggle === false}
                                         onclick={() =>
                                             transport(
                                                 media?.playing
@@ -1664,12 +1753,18 @@
                                     </button>
                                     <button
                                         aria-label="Next"
+                                        disabled={media.can_next === false}
                                         onclick={() => transport("next")}
                                     >
                                         <SkipForward />
                                     </button>
                                 </div>
-                            </div>{/if}
+                            </div>{:else}<button
+                                class="row"
+                                onclick={mediaPicker}
+                            >
+                                <Music />Media sources<ChevronRight />
+                            </button>{/if}
                     </div>
                 {:else if tab === 1}
                     <h2>Running apps <small>{list.length}</small></h2>

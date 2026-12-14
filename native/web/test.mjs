@@ -257,6 +257,23 @@ try {
         await audio.getByRole("slider", { name: "Windows volume" }).count(),
         1,
     );
+    await audio.getByText("Session", { exact: true }).first().click();
+    await audio.getByLabel("Media sources").click();
+    await audio.getByText("Field recordings").click();
+    assert.equal(
+        await audio.getByLabel("Next", { exact: true }).isDisabled(),
+        true,
+    );
+    assert.equal(
+        await audio.locator(".song b").textContent(),
+        "Field recordings",
+    );
+    await audio.getByLabel("Media sources").click();
+    await audio.getByText("Follow Windows").click();
+    assert.equal(
+        await audio.getByLabel("Next", { exact: true }).isEnabled(),
+        true,
+    );
     await audio.close();
     const live = await browser.newPage();
     live.setDefaultTimeout(2200);

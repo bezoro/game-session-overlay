@@ -51,3 +51,7 @@ Use **System → Edit profile** to name a profile and remember the current game 
 ### Multiple controllers
 
 Guide is tracked independently per XInput slot. A fresh input from a neutral controller takes over navigation and battery reporting. Changing slots cancels pending button releases and pressure repeats. Disconnected slots are probed every 400 ms. A forwarded controller can report no usable charge data. The header then shows only the controller icon.
+
+### Choosing media
+
+Select the cover in Session to view Windows media sessions. Choose a player to keep controlling it while another player becomes active. **Follow Windows** resumes automatic selection. A disappeared source cancels pending commands. Each source controls which transport buttons are enabled.

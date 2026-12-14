@@ -719,6 +719,7 @@ fn main() {
             desktop::change_volume,
             desktop::microphone,
             desktop::playback,
+            desktop::playback_sources,
             desktop::launch,
             desktop::set_side
         ])
