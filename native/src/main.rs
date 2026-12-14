@@ -3,6 +3,7 @@ mod cursor;
 mod desktop;
 mod display;
 mod focus;
+mod instance;
 mod shortcuts;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
@@ -23,6 +24,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
+static ACTIVATION: OnceLock<instance::Activation> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
 static PREV: Mutex<Option<Identity>> = Mutex::new(None);
 static OPEN: Mutex<Option<Instant>> = Mutex::new(None);
@@ -663,6 +665,15 @@ fn ready(window: WebviewWindow, placement: Placement) {
     if !flag("--startup") {
         open(&window, Destination::Foreground, None);
     }
+    let host = window.clone();
+    std::thread::spawn(move || {
+        while ACTIVATION.get().unwrap().wait() {
+            if matches!(host.is_visible(), Ok(false)) {
+                open(&host, Destination::Foreground, None);
+            }
+        }
+        log("activation listener stopped");
+    });
     if flag("--verify") {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
@@ -705,6 +716,19 @@ mod tests {
 }
 fn main() {
     START.set(Instant::now()).unwrap();
+    match instance::Activation::claim(flag("--startup") || flag("--verify") || flag("--demo")) {
+        Ok(Some(owner)) => {
+            let _ = ACTIVATION.set(owner);
+        }
+        Ok(None) => {
+            log("existing native instance");
+            return;
+        }
+        Err(error) => {
+            log(&format!("activation failed: {error}"));
+            std::process::exit(1);
+        }
+    }
     log("starting");
     unsafe {
         let foreground = GetForegroundWindow();
