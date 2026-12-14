@@ -80,6 +80,13 @@ try {
     );
     await key("Escape");
     await key("Escape");
+    await click("Recent");
+    assert.match(
+        await p.locator(".recentTitle").first().textContent(),
+        /Discord/,
+    );
+    assert.equal(await p.locator(".recentTitle").count(), 2);
+    await key("Escape");
     await click("System");
     await p.getByRole("button", { name: /Guide display/ }).click();
     await click("Follow game");

@@ -142,7 +142,10 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
             && pid(foreground) != std::process::id()
             && IsWindowVisible(foreground) != 0
         {
-            observe(foreground as usize).map(|t| t.identity)
+            observe(foreground as usize).map(|t| {
+                desktop::record_foreground(&t);
+                t.identity
+            })
         } else {
             None
         };
@@ -227,8 +230,18 @@ fn finish_hide(window: WebviewWindow) {
             SetForegroundWindow(t);
         }
         let hidden = IsWindowVisible(h) == 0;
+        let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
+            if hidden && target != 0 && GetForegroundWindow() as usize == target {
+                if let Some(t) = observe(target).filter(|t| Some(t.identity) == previous) {
+                    if generation == desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire)
+                        && GetForegroundWindow() as usize == target
+                    {
+                        desktop::record_foreground(&t);
+                    }
+                }
+            }
             log(&format!(
                 "hidden={} restored={} prior_focus={}",
                 hidden,

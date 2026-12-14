@@ -27,7 +27,7 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 | [ ] Open Steam Overlay | Present | [Steam](src/steam.rs) checks the renderer and reads the configured binding. Test a changed binding, disabled overlay and unsupported game. Record actual visibility separately from successful key delivery. |
 | [ ] Manage windows | Partial | [Actions](src/desktop.rs) include minimize, maximize, restore, pin, bring, details and confirmed close. Maximize and Restore now hand off focus. Verify observed results, timeout, cancellation, protected windows and stale targets. A sent request alone cannot confirm success. |
 | [ ] Handle privilege differences | Partial | Details distinguish app and overlay elevation. Restore consent-based elevated close, session-only administrator restart and safe return to standard mode. Test consent refusal without losing the running instance. |
-| [ ] Return to recent apps | Missing | Restore [Recent](../src/ApolloOverlay/Session/RecentWindows.cs), Previous window and clearing selection. Only successful switches should populate the five-entry history. |
+| [ ] Return to recent apps | Partial | Verify [Recent](../src/ApolloOverlay/Session/RecentWindows.cs), Previous window and clearing selection. Only successful switches should populate the five-entry history. |
 | [ ] Customize quick access | Partial | Steam Big Picture and Playnite exist. Restore configured Playnite path, Task View, Game Bar and [ordering and visibility](../src/ApolloOverlay/Settings/SessionHubSettings.cs). Test without a running game and after restart. |
 | [ ] Control media | Partial | [Playback](src/media.rs) binds transport to the observed session. Restore source selection and command availability. Switch between two tabs from one browser before pressing Pause and verify neither stale nor unavailable commands affect the new source. |
 | [ ] Capture screenshots | Partial | Windows clipping opens. Restore [monitor capture and gallery](../src/ApolloOverlay/Session/ScreenCaptures.cs). Verify selected display, no overlay in the image, gallery navigation and image preview. |
@@ -49,6 +49,8 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 | [ ] Install, update and roll back | Missing | The [Windows workflow](../.github/workflows/windows-checks.yml) validates WPF. Add locked Rust and frontend checks, build identity, WebView2 prerequisites, installer and [update lifecycle](../docs/updates.md). Verify clean install, upgrade, channel selection, cancellation, failed update, rollback, restart and uninstall on an isolated installation. |
 
 ## Implementation notes after the audit
+
+- Apps now shows Previous window and Recent when another eligible identity is live. The history is process-local and limited to five, with current titles resolved from fresh discovery. Test reuse of a handle and an interrupted switch.
 
 - The reader now tracks Guide independently for four slots and follows fresh activity for controller ownership and battery reporting. Test two physical controllers, a remote virtual controller and disconnect during navigation.
 - App shortcuts now address the observed audio instances of a process across active playback endpoints. The grouped slider shows the highest level and reports mute when all members are muted. Advanced mixer retains individual session controls. Test app output routing and session replacement with real devices.

@@ -15,6 +15,8 @@ export interface Session {
     demo: boolean;
     windows: Target[];
     foreground: string | null;
+    opening?: string;
+    recent?: string[];
     steam?: boolean;
     elevated: boolean | null;
     controller: string | null;
@@ -98,6 +100,8 @@ export function fixture() {
             demo: true,
             windows,
             foreground: "0",
+            opening: "0",
+            recent: ["0", "2", "1"],
             generation: 0,
             elevated: false,
             controller: "84%",

@@ -2,6 +2,31 @@ use super::*;
 use game_session_overlay::{audio, media, outputs, targets};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, Ordering};
+// Store only opaque window identities. Titles and permissions come from the
+// current discovery, never from a previous opening.
+static HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn promote(history: &mut Vec<String>, key: String) {
+    history.retain(|item| *item != key);
+    history.insert(0, key);
+    history.truncate(5);
+}
+
+pub fn record_foreground(window: &targets::Target) {
+    if !targets::launcher(&window.process) && !window.process.eq_ignore_ascii_case("explorer.exe") {
+        promote(&mut HISTORY.lock().unwrap(), window.id.clone());
+    }
+}
+
+#[test]
+fn history_is_unique_newest_first_and_limited_to_five() {
+    let mut history = Vec::new();
+    for key in ["1", "2", "3", "4", "5", "6", "3"] {
+        promote(&mut history, key.to_owned());
+    }
+    assert_eq!(history, ["3", "6", "5", "4", "2"]);
+}
+
 pub static GENERATION: AtomicU32 = AtomicU32::new(0);
 pub fn invalidate() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -22,6 +47,8 @@ pub struct Session {
     demo: bool,
     windows: Vec<targets::Target>,
     foreground: Option<String>,
+    opening: Option<String>,
+    recent: Vec<String>,
     steam: bool,
     elevated: Option<bool>,
     controller: Option<String>,
@@ -100,6 +127,14 @@ pub async fn session() -> Result<Session, String> {
     worker(move || {
         let demo = flag("--demo");
         let windows = if demo { vec![] } else { targets::discover()? };
+        let recent = {
+            let mut history = HISTORY.lock().unwrap();
+            if generation != GENERATION.load(Ordering::Acquire) {
+                return Err("Session changed.".into());
+            }
+            history.retain(|id| windows.iter().any(|w| &w.id == id));
+            history.clone()
+        };
         let card = targets::card_target(&windows, previous);
         let foreground = card.map(|t| t.id.clone());
         let steam = card.is_some_and(|t| steam::loaded(t.identity));
@@ -109,6 +144,8 @@ pub async fn session() -> Result<Session, String> {
             windows,
             steam,
             foreground,
+            opening: previous.map(Identity::key),
+            recent,
             elevated: targets::own_elevation(),
             controller: battery(),
         })

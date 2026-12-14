@@ -659,3 +659,6 @@ html.padCursor * {
 .profile span { overflow: hidden; text-overflow: ellipsis; }
 .menu { max-width: calc(100% - 2em); overflow-wrap: anywhere; }
 .tile { overflow-wrap: anywhere; overflow: hidden; }
+
+.recentTitle { min-width: 0; }
+.recentTitle small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

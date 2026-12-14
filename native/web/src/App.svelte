@@ -93,6 +93,11 @@
             (a, b) => Number(b.id === game?.id) - Number(a.id === game?.id),
         ),
     );
+    const recent = $derived(
+        (session.recent ?? []).flatMap((id) =>
+            list.filter((t) => t.id === id && id !== session.opening),
+        ),
+    );
     let modal = $state(""),
         confirm = () => {},
         popup: HTMLDialogElement,
@@ -1174,6 +1179,24 @@
                     >
                         <X />Close window…
                     </button>
+                {:else if page === "Recent windows"}
+                    <h2>Recent windows</h2>
+                    {#each recent as t, i (t.id)}
+                        <button class="row" onclick={() => act(t, "focus")}>
+                            <Brand name={t.process.toLowerCase()} />
+                            <span class="recentTitle">
+                                <b>{appName(t)}</b>
+                                {#if t.minimized}<small>Minimized</small>
+                                {:else if t.title !== appName(t)}<small>{t.title}</small>{/if}
+                            </span>
+                            {#if !i}<small>Previous</small>{/if}
+                        </button>
+                    {:else}
+                        <p>No other recent windows are available.</p>
+                        <button class="row" onclick={() => back()}>
+                            <ArrowLeft />Back to apps
+                        </button>
+                    {/each}
                 {:else if page === "Window details" && target}
                     <h2>{page}</h2>
                     <p>{target.title}</p>
@@ -1703,6 +1726,19 @@
                                 )}{/if}
                         </div>
                     {:else}<p>No windows available</p>{/each}
+                    {#if recent.length}
+                        <div class="pair separated">
+                            <button
+                                title={recent[0].title}
+                                onclick={() => act(recent[0], "focus")}
+                            >
+                                <ArrowLeft />Previous window
+                            </button>
+                            <button onclick={() => go("Recent windows")}>
+                                Recent<ChevronRight />
+                            </button>
+                        </div>
+                    {/if}
                     <button
                         class="row advanced"
                         onclick={() => go("Advanced mixer")}
