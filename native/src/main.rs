@@ -668,8 +668,16 @@ fn ready(window: WebviewWindow, placement: Placement) {
     let host = window.clone();
     std::thread::spawn(move || {
         while ACTIVATION.get().unwrap().wait() {
-            if matches!(host.is_visible(), Ok(false)) {
-                open(&host, Destination::Foreground, None);
+            let panel = host.clone();
+            if host
+                .run_on_main_thread(move || {
+                    if matches!(panel.is_visible(), Ok(false)) {
+                        open(&panel, Destination::Foreground, None);
+                    }
+                })
+                .is_err()
+            {
+                return;
             }
         }
         log("activation listener stopped");
