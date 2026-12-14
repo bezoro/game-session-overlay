@@ -50,6 +50,9 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Implementation notes after the audit
 
+- The reader now tracks Guide independently for four slots and follows fresh activity for controller ownership and battery reporting. Test two physical controllers, a remote virtual controller and disconnect during navigation.
+- App shortcuts now address the observed audio instances of a process across active playback endpoints. The grouped slider shows the highest level and reports mute when all members are muted. Advanced mixer retains individual session controls. Test app output routing and session replacement with real devices.
+
 - Edit profile now supports names, saved output and master level with explicit confirmation. Quick access supports four actions per profile. Profile undo, game binding and custom Playnite paths still need coverage.
 
 - Guide display now supports an ordered list per profile, including monitor interface paths and named launchers. Verify display identity after a real stream disconnect and reconnect.

@@ -72,11 +72,38 @@ fn endpoint(flow: EDataFlow) -> Result<IMMDevice> {
         devices.GetDefaultAudioEndpoint(flow, endpoint_role(flow))
     }
 }
-fn channels() -> Result<IAudioSessionEnumerator> {
+// Session identifiers include the endpoint. Keep the COM controls alive only
+// within this worker invocation, including for inactive but unexpired sessions.
+fn sessions() -> Result<Vec<IAudioSessionControl2>> {
+    let mut result = Vec::new();
     unsafe {
-        let manager: IAudioSessionManager2 = endpoint(eRender)?.Activate(CLSCTX_ALL, None)?;
-        manager.GetSessionEnumerator()
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let endpoints = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        for n in 0..endpoints.GetCount()? {
+            let Ok(list) = endpoints
+                .Item(n)
+                .and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                .and_then(|m| m.GetSessionEnumerator())
+            else {
+                continue;
+            };
+            for i in 0..list.GetCount()? {
+                let Ok(control) = list
+                    .GetSession(i)
+                    .and_then(|s| s.cast::<IAudioSessionControl2>())
+                else {
+                    continue;
+                };
+                if control
+                    .GetState()
+                    .is_ok_and(|state| state != AudioSessionStateExpired)
+                {
+                    result.push(control);
+                }
+            }
+        }
     }
+    Ok(result)
 }
 fn read(session: &IAudioSessionControl2) -> Result<Channel> {
     unsafe {
@@ -109,27 +136,13 @@ fn mic() -> Result<(Microphone, IAudioEndpointVolume)> {
 }
 pub fn snapshot() -> Result<Mixer> {
     let _apt = Apartment::enter()?;
-    let mut result = Vec::new();
-    if let Ok(list) = channels() {
-        unsafe {
-            for i in 0..list.GetCount()? {
-                let Ok(s) = list
-                    .GetSession(i)
-                    .and_then(|s| s.cast::<IAudioSessionControl2>())
-                else {
-                    continue;
-                };
-                if s.GetState().ok() == Some(AudioSessionStateExpired) {
-                    continue;
-                }
-                if let Ok(channel) = read(&s) {
-                    result.push(channel)
-                }
-            }
-        }
-    }
+    let channels = sessions()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|s| read(s).ok())
+        .collect();
     Ok(Mixer {
-        channels: result,
+        channels,
         microphone: mic().ok().map(|m| m.0),
     })
 }
@@ -147,33 +160,39 @@ pub fn set_mic(id: &str, muted: bool, allowed: impl Fn() -> bool) -> Result<Micr
     }
     Ok(after)
 }
-pub fn set(id: &str, change: Change, allowed: impl Fn() -> bool) -> Result<Channel> {
-    if matches!(change, Change::Percent(101..)) {
+/// Apply only to session instances that the user saw. A changed group
+/// cancels before dispatch. Never substitute a new session or the master level.
+pub fn set(ids: &[String], change: Change, allowed: impl Fn() -> bool) -> Result<Channel> {
+    if matches!(change, Change::Percent(101..)) || ids.is_empty() {
         return Err(E_INVALIDARG.into());
     }
     let _apt = Apartment::enter()?;
-    let list = channels()?;
-    unsafe {
-        for i in 0..list.GetCount()? {
-            let Ok(s) = list
-                .GetSession(i)
-                .and_then(|s| s.cast::<IAudioSessionControl2>())
-            else {
-                continue;
-            };
-            if take_string(s.GetSessionInstanceIdentifier()?)? != id {
-                continue;
-            }
-            let volume: ISimpleAudioVolume = s.cast()?;
-            if s.GetState()? == AudioSessionStateExpired || !allowed() {
+    let mut targets = Vec::new();
+    for control in sessions()? {
+        let Ok(before) = read(&control) else { continue };
+        if ids.contains(&before.id) {
+            targets.push((control, before));
+        }
+    }
+    if !same_group(ids, targets.iter().map(|(_, c)| c)) {
+        return Err(E_ABORT.into());
+    }
+    let mut last = None;
+    for (control, before) in targets {
+        unsafe {
+            let volume: ISimpleAudioVolume = control.cast()?;
+            if control.GetState()? == AudioSessionStateExpired
+                || control.GetProcessId()? != before.pid
+                || !allowed()
+            {
                 return Err(E_ABORT.into());
             }
             match change {
                 Change::Percent(p) => volume.SetMasterVolume(p as f32 / 100., std::ptr::null())?,
                 Change::Muted(m) => volume.SetMute(m, std::ptr::null())?,
             }
-            let observed = read(&s)?;
-            if observed.id != id
+            let observed = read(&control)?;
+            if observed.id != before.id
                 || match change {
                     Change::Percent(p) => observed.percent != p,
                     Change::Muted(m) => observed.muted != m,
@@ -181,10 +200,26 @@ pub fn set(id: &str, change: Change, allowed: impl Fn() -> bool) -> Result<Chann
             {
                 return Err(E_FAIL.into());
             }
-            return Ok(observed);
+            last = Some(observed);
         }
     }
-    Err(Error::from(E_ABORT))
+    last.ok_or_else(|| Error::from(E_ABORT))
+}
+
+fn same_group<'a>(ids: &[String], observed: impl Iterator<Item = &'a Channel>) -> bool {
+    let mut remaining = ids.iter().collect::<std::collections::HashSet<_>>();
+    if remaining.len() != ids.len() || ids.is_empty() {
+        return false;
+    }
+    let mut pid = None;
+    for item in observed {
+        if !remaining.remove(&item.id)
+            || (ids.len() > 1 && (item.pid == 0 || *pid.get_or_insert(item.pid) != item.pid))
+        {
+            return false;
+        }
+    }
+    remaining.is_empty()
 }
 #[cfg(test)]
 mod tests {
@@ -195,9 +230,37 @@ mod tests {
         assert_eq!(endpoint_role(eRender), eMultimedia);
     }
     #[test]
+    fn a_group_requires_all_observed_instances_from_one_process() {
+        let channel = |id: &str, pid| Channel {
+            id: id.into(),
+            pid,
+            active: false,
+            muted: false,
+            percent: 35,
+        };
+        let ids = ["one".into(), "two".into()];
+        assert!(same_group(
+            &ids,
+            [channel("two", 4), channel("one", 4)].iter()
+        ));
+        assert!(!same_group(&ids, [channel("one", 4)].iter()));
+        for pid in [0, 7] {
+            assert!(!same_group(
+                &ids,
+                [channel("one", 4), channel("two", pid)].iter()
+            ));
+        }
+        assert!(!same_group(
+            &ids,
+            [channel("one", 4), channel("new", 4)].iter()
+        ));
+    }
+    #[test]
     fn invalid_level_is_rejected_without_accessing_device() {
         assert_eq!(
-            set("", Change::Percent(101), || true).unwrap_err().code(),
+            set(&["invalid".into()], Change::Percent(101), || true)
+                .unwrap_err()
+                .code(),
             E_INVALIDARG
         )
     }
@@ -205,7 +268,12 @@ mod tests {
     fn cancellation_prevents_side_effects() {
         let state = snapshot().unwrap();
         for c in state.channels {
-            assert!(set(&c.id, Change::Percent(c.percent), || false).is_err());
+            assert!(set(
+                std::slice::from_ref(&c.id),
+                Change::Percent(c.percent),
+                || false
+            )
+            .is_err());
         }
         if let Some(m) = state.microphone {
             assert!(set_mic(&m.id, m.muted, || false).is_err());

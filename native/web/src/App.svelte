@@ -268,8 +268,42 @@
             );
         });
     }
+    // Keep separate sessions in the mixer. The game and app shortcuts address
+    // only the exact set of instances in the displayed snapshot.
+    const groups = $derived.by(() => {
+        const byPid = new Map<number, Channel[]>();
+        for (const c of mixer.channels) {
+            if (!c.pid) continue;
+            const channels = byPid.get(c.pid) ?? [];
+            channels.push(c);
+            byPid.set(c.pid, channels);
+        }
+        const result = new Map<number, Channel>();
+        for (const [pid, channels] of byPid) {
+            const members = channels.map((c) => c.id).sort();
+            result.set(
+                pid,
+                channels.length === 1
+                    ? channels[0]
+                    : {
+                          id: JSON.stringify(members),
+                          pid,
+                          members,
+                          muted: channels.every((c) => c.muted),
+                          active: channels.some((c) => c.active),
+                          percent: Math.max(...channels.map((c) => c.percent)),
+                      },
+            );
+        }
+        return result;
+    });
     function channel(t: Target) {
-        return mixer.channels.find((c) => c.pid === t.pid);
+        return (
+            groups.get(t.pid) ??
+            (session.demo
+                ? mixer.channels.find((c) => c.pid === t.pid)
+                : undefined)
+        );
     }
     function appName(t: Target) {
         return t.process.replace(/\.exe$/i, "");
@@ -390,7 +424,9 @@
                 notify("Window no longer available");
             }
             await Promise.all([
-                page === "Audio output" || page === "Advanced mixer" || page === "Edit profile"
+                page === "Audio output" ||
+                page === "Advanced mixer" ||
+                page === "Edit profile"
                     ? readDevices()
                     : undefined,
                 desktop
@@ -578,7 +614,11 @@
     ) {
         const master = c === playbackDevices?.master;
         if (master && changingOutput) return;
-        Object.assign(c, change);
+        const ids = c.members ?? [c.id];
+        if (c.members) {
+            for (const member of mixer.channels)
+                if (ids.includes(member.id)) Object.assign(member, change);
+        } else Object.assign(c, change);
         if (session.demo) return;
         const token = session.generation;
         audioRevision++;
@@ -594,11 +634,9 @@
             ) {
                 const next = pending.get(key)!;
                 pending.delete(key);
-                const result = await (master ? desktop.master : desktop.set)(
-                    c.id,
-                    next,
-                    token,
-                );
+                const result = master
+                    ? await desktop.master(c.id, next, token)
+                    : await desktop.set(ids, next, token);
                 if (!pending.has(key))
                     Object.assign(
                         c,
@@ -687,7 +725,8 @@
     const volumeChannel = $derived(
         playbackDevices?.master?.id === volumeId && volumeId
             ? playbackDevices?.master
-            : mixer.channels.find((c) => c.id === volumeId),
+            : (mixer.channels.find((c) => c.id === volumeId) ??
+                  [...groups.values()].find((c) => c.id === volumeId)),
     );
     let triggerTimer: number | undefined;
     let pressure = 0;

@@ -121,13 +121,13 @@ pub async fn mixer() -> Result<audio::Mixer, String> {
 }
 #[tauri::command]
 pub async fn change_volume(
-    id: String,
+    ids: Vec<String>,
     change: audio::Change,
     token: u32,
 ) -> Result<audio::Channel, String> {
     worker(move || {
-        audio::set(&id, change, || permitted(token))
-            .map_err(|_| "The audio session changed or is unavailable.".into())
+        audio::set(&ids, change, || permitted(token))
+            .map_err(|_| "Audio change not fully confirmed. Check the mixer.".into())
     })
     .await
 }

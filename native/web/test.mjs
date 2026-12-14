@@ -368,13 +368,37 @@ try {
                             },
                         ],
                     };
-                if (cmd === "mixer") return { channels: [], microphone: null };
+                if (cmd === "mixer")
+                    return {
+                        channels: [
+                            { id: "tv", pid: 2, percent: 54, muted: false },
+                            { id: "desk", pid: 2, percent: 41, muted: true },
+                            { id: "chat", pid: 3, percent: 32, muted: false },
+                        ],
+                        microphone: null,
+                    };
+                if (cmd === "change_volume") {
+                    window.volumeRequest = args;
+                    return args.change;
+                }
                 if (cmd === "act") window.sent = args;
             },
         };
     });
     await steam.goto(server.resolvedUrls.local[0]);
     await steam.getByText("Steam Overlay", { exact: false }).first().waitFor();
+    await steam.getByLabel("Mute App volume", { exact: true }).click();
+    assert.deepEqual(await steam.evaluate(() => window.volumeRequest.ids), [
+        "desk",
+        "tv",
+    ]);
+    await steam.getByText("Apps", { exact: true }).first().click();
+    await steam.getByText("Advanced mixer", { exact: true }).click();
+    await steam.locator('[data-channel="desk"] .speaker').click();
+    assert.deepEqual(await steam.evaluate(() => window.volumeRequest.ids), [
+        "desk",
+    ]);
+    await steam.getByText("Session", { exact: true }).first().click();
     await steam.keyboard.press("y");
     assert.deepEqual(await steam.evaluate(() => window.sent), {
         id: "game",

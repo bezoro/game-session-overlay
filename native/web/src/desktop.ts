@@ -20,6 +20,7 @@ export interface Session {
     controller: string | null;
 }
 export interface Channel {
+    members?: string[];
     id: string;
     pid: number;
     percent: number;
@@ -66,10 +67,10 @@ export const desktop = {
     ) => invoke<Channel>("change_master", { id, change, token }),
     mixer: () => invoke<Mixer>("mixer"),
     set: (
-        id: string,
+        ids: string[],
         change: { percent: number } | { muted: boolean },
         token: number,
-    ) => invoke<Channel>("change_volume", { id, change, token }),
+    ) => invoke<Channel>("change_volume", { ids, change, token }),
     mic: (id: string, muted: boolean, token: number) =>
         invoke<NonNullable<Mixer["microphone"]>>("microphone", {
             id,
