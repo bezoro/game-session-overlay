@@ -316,17 +316,18 @@ pub fn by_priority(order: &[String], foreground: usize) -> Option<usize> {
     };
     let monitors = connected();
     let mut windows = Vec::new();
-    for w in discover().unwrap_or_default() {
-        if w.minimized || !w.identity.current() {
-            continue;
-        }
-        let kind = if w.game_library {
-            Some("game")
-        } else {
-            launcher_group(&w.process)
-        };
-        if let (Some(kind), Some(m)) = (kind, monitor_for(w.identity.handle())) {
-            windows.push((kind, m));
+    // Explicit rules retain minimized launchers. MonitorFromWindow uses the
+    // pre-minimize rectangle. Within a rule prefer visible windows in z-order.
+    let mut candidates = discover().unwrap_or_default();
+    candidates.sort_by_key(|w| w.minimized);
+    for w in candidates {
+        let kind = launcher_group(&w.process).or(w.game_library.then_some("game"));
+        if let Some(kind) = kind.filter(|kind| order.iter().any(|rule| rule == kind)) {
+            if w.identity.current() {
+                if let Some(m) = monitor_for(w.identity.handle()) {
+                    windows.push((kind, m));
+                }
+            }
         }
     }
     resolve(order, &monitors, &windows, monitor_for(foreground))
@@ -354,5 +355,29 @@ fn monitor_interface_paths_are_unique() {
     eprintln!("Detected {} named monitor paths", monitors.len());
     for (index, monitor) in monitors.iter().enumerate() {
         assert!(monitors[..index].iter().all(|m| m.id != monitor.id));
+    }
+}
+
+#[test]
+#[ignore = "Requires a live Playnite and Monster Hunter Wilds session on the streaming display"]
+fn stream_rules_find_game_and_launcher_independently() {
+    let windows = discover().unwrap();
+    for (name, rule) in [
+        ("Playnite.FullscreenApp.exe", "playnite"),
+        ("MonsterHunterWilds.exe", "game"),
+    ] {
+        let t = windows
+            .iter()
+            .filter(|w| w.process.eq_ignore_ascii_case(name))
+            .min_by_key(|w| w.minimized)
+            .expect("Required application window");
+        let expected =
+            unsafe { MonitorFromWindow(t.identity.handle() as *mut _, MONITOR_DEFAULTTONULL) };
+        assert!(!expected.is_null());
+        assert_eq!(
+            by_priority(&[rule.to_owned()], 0),
+            Some(expected as usize),
+            "{rule}"
+        );
     }
 }
