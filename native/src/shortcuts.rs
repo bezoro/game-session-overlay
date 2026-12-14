@@ -47,3 +47,92 @@ pub(super) fn send(keys: &[u16], active: impl Fn() -> bool) -> Result<(), String
     }
     Ok(())
 }
+
+// Keep text out of the clipboard and logs. Never submit a form or send control keys.
+fn text_events(text: &str) -> Result<Vec<INPUT>, String> {
+    if text.is_empty() || text.chars().any(char::is_control) || text.encode_utf16().count() > 256 {
+        return Err("Enter 1–256 printable characters.".into());
+    }
+    Ok(text
+        .encode_utf16()
+        .flat_map(|unit| {
+            [0, KEYEVENTF_KEYUP].map(|flags| {
+                let mut event = key(0, flags | KEYEVENTF_UNICODE);
+                event.Anonymous.ki.wScan = unit;
+                event
+            })
+        })
+        .collect())
+}
+pub struct Composition {
+    target: Identity,
+    events: Vec<INPUT>,
+}
+impl Composition {
+    pub fn prepare(id: &str, text: &str) -> Result<Self, String> {
+        let target = PREV
+            .lock()
+            .unwrap()
+            .filter(|t| t.key() == id && t.current())
+            .ok_or("Previous window unavailable.")?;
+        Ok(Self {
+            target,
+            events: text_events(text)?,
+        })
+    }
+    pub fn deliver(self, token: u32) {
+        let current = || {
+            desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
+                && self.target.current()
+        };
+        for _ in 0..30 {
+            if !current() {
+                return;
+            }
+            if unsafe { GetForegroundWindow() as usize } == self.target.handle() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        unsafe {
+            if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+                .iter()
+                .any(|v| GetAsyncKeyState(*v as i32) < 0)
+                || !current()
+                || GetForegroundWindow() as usize != self.target.handle()
+            {
+                log("Typing cancelled");
+                return;
+            }
+            let count = self.events.len() as u32;
+            let size = size_of::<INPUT>() as i32;
+            let sent = SendInput(count, self.events.as_ptr(), size);
+            if sent != count {
+                if sent % 2 == 1 {
+                    SendInput(1, &self.events[sent as usize], size);
+                }
+                log("Typing incomplete");
+            }
+        }
+    }
+}
+
+#[test]
+fn composition_only_emits_balanced_unicode_pairs() {
+    for invalid in ["", "a\nb", "\t", &"x".repeat(257)] {
+        assert!(text_events(invalid).is_err());
+    }
+    let events = text_events("ç🎮").unwrap();
+    assert_eq!(events.len(), 6);
+    for (pair, unit) in events.chunks_exact(2).zip("ç🎮".encode_utf16()) {
+        unsafe {
+            assert_eq!(pair[0].Anonymous.ki.wScan, unit);
+            assert_eq!(pair[1].Anonymous.ki.wScan, unit);
+            assert_eq!(pair[0].Anonymous.ki.dwFlags, KEYEVENTF_UNICODE);
+            assert_eq!(
+                pair[1].Anonymous.ki.dwFlags,
+                KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+            );
+        }
+    }
+}

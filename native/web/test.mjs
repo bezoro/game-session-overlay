@@ -41,6 +41,20 @@ try {
         }
     }
     await click("Session");
+    await click("Keyboard");
+    await click("Shift");
+    await click("Q");
+    await click("Shift");
+    await click("#+=");
+    await click("ç");
+    assert.equal(await p.locator("output").textContent(), "Qç");
+    await click("Backspace");
+    assert.equal(await p.locator("output").textContent(), "Q");
+    await click("Type text");
+    await p.keyboard.press("Escape");
+    await click("Keyboard");
+    assert.equal(await p.locator("output").textContent(), "Compose text");
+    await p.keyboard.press("Escape");
     await click("Screenshot");
     await p.getByAltText("Screenshot preview").waitFor();
     await click("Older");
@@ -309,6 +323,7 @@ try {
                 if (cmd === "session")
                     return {
                         generation: ++generation,
+                        controller: "Low",
                         windows: [],
                         foreground: null,
                         demo: false,
@@ -353,6 +368,7 @@ try {
         };
     });
     await live.goto(server.resolvedUrls.local[0]);
+    await live.getByText("Controller battery low").waitFor();
     await live.getByLabel("Play or pause").click();
     const mic = live.getByLabel("Microphone", { exact: true });
     await mic.click();

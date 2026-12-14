@@ -339,6 +339,21 @@ pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn type_text(
+    window: WebviewWindow,
+    token: u32,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    let composition = shortcuts::Composition::prepare(&id, &text)?;
+    if !owns_dispatch(token, handle(&window) as usize) {
+        return Err("Session changed.".into());
+    }
+    focus::dismiss_to_type(window, composition);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn capture_display(window: WebviewWindow, token: u32) -> Result<(), String> {
     let owner = handle(&window) as usize;
     if !owns_dispatch(token, owner) {

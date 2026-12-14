@@ -291,7 +291,11 @@ pub fn exit_after_release(window: WebviewWindow) {
 pub fn dismiss_for_capture(window: WebviewWindow, request: captures::Request) {
     dismiss_to(window, AfterHide::Capture(request))
 }
+pub fn dismiss_to_type(window: WebviewWindow, text: shortcuts::Composition) {
+    dismiss_to(window, AfterHide::Type(text))
+}
 enum AfterHide {
+    Type(shortcuts::Composition),
     Return,
     Steam(Identity, steam::Shortcut),
     Exit,
@@ -319,6 +323,10 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
                 }
                 if let AfterHide::Capture(request) = action {
                     request.finish(token, released);
+                } else if let AfterHide::Type(text) = action {
+                    if released {
+                        std::thread::spawn(move || text.deliver(token));
+                    }
                 } else if let AfterHide::Steam(id, binding) = action {
                     if released {
                         std::thread::spawn(move || {

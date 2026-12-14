@@ -756,6 +756,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready,
+            desktop::type_text,
             desktop::capture_display,
             captures::gallery,
             captures::preview,

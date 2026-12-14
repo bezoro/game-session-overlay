@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Playback } from "./desktop";
     import { onMount, tick } from "svelte";
+    import KeyboardPanel from "./KeyboardPanel.svelte";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
@@ -108,6 +109,17 @@
         repeat: number,
         loading = false;
     let trail = $state<{ page: string; index: number; scroll: number }[]>([]);
+    let warnedLevel = "";
+    function checkBattery(level: string | null) {
+        if (level === "Low" || level === "Empty") {
+            if (warnedLevel !== level && !message) {
+                notify(level === "Low" ? "Controller battery low" : "Controller battery critical");
+                warnedLevel = level;
+            }
+        } else if (level !== "Battery unavailable") {
+            warnedLevel = "";
+        }
+    }
     function notify(s: unknown) {
         message = String(s);
         clearTimeout(timer);
@@ -423,6 +435,7 @@
                 return;
             }
             session = now;
+            checkBattery(now.controller);
             if (selected && !target && page === "Window options") {
                 page = "";
                 trail = [];
@@ -765,6 +778,16 @@
                 playbackPending = null;
                 playbackRevision++;
             }
+        }
+    }
+    async function typeText(text: string) {
+        if (session.demo) return notify("Type text · Demo");
+        const started = epoch;
+        try {
+            await invoke("type_text", { text, token: session.generation, id: session.opening });
+            if (started === epoch) markHidden();
+        } catch (error) {
+            if (started === epoch) notify(error);
         }
     }
     function launch(action: string) {
@@ -1253,6 +1276,10 @@
                     >
                         <X />Close window…
                     </button>
+                {:else if page === "Keyboard"}
+                    {#if !hidden}
+                        <KeyboardPanel destination={list.find(t => t.id === session.opening)?.title} send={typeText} fallback={() => launch("Keyboard")} />
+                    {/if}
                 {:else if page === "Screenshots"}
                     {#if !hidden}
                         <Gallery demo={session.demo} capture={() => launch("Screenshot")} />
@@ -1685,7 +1712,7 @@
                     <div class="pair separated">
                         <button onclick={() => go("Screenshots")}>
                             <Camera />Screenshot
-                        </button><button onclick={() => launch("Keyboard")}>
+                        </button><button onclick={() => go("Keyboard")}>
                             <Keyboard />Keyboard
                         </button>
                     </div>
