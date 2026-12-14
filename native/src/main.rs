@@ -232,21 +232,40 @@ fn finish_hide(window: WebviewWindow) {
         let hidden = IsWindowVisible(h) == 0;
         let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            if hidden && target != 0 && GetForegroundWindow() as usize == target {
-                if let Some(t) = observe(target).filter(|t| Some(t.identity) == previous) {
-                    if generation == desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire)
-                        && GetForegroundWindow() as usize == target
-                    {
-                        desktop::record_foreground(&t);
+            // Observe delayed activation without retrying or logging application titles.
+            let started = Instant::now();
+            let outcome = loop {
+                if generation != desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) {
+                    break "superseded";
+                }
+                if !hidden {
+                    break "still_visible";
+                }
+                if target == 0 {
+                    break "no_return_target";
+                }
+                if GetForegroundWindow() as usize == target {
+                    if let Some(t) = observe(target).filter(|t| Some(t.identity) == previous) {
+                        if generation
+                            == desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire)
+                            && GetForegroundWindow() as usize == target
+                        {
+                            desktop::record_foreground(&t);
+                            break "confirmed";
+                        }
+                    } else {
+                        break "target_gone";
                     }
                 }
-            }
+                if started.elapsed() >= Duration::from_millis(500) {
+                    break "other_foreground";
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            };
             log(&format!(
-                "hidden={} restored={} prior_focus={}",
-                hidden,
-                target != 0 && GetForegroundWindow() as usize == target,
-                ours
+                "hidden={hidden} restored={} prior_focus={ours} outcome={outcome} elapsed_ms={}",
+                outcome == "confirmed",
+                started.elapsed().as_millis()
             ));
         });
     }

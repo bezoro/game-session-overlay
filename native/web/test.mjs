@@ -80,7 +80,16 @@ try {
     );
     await key("Escape");
     await key("Escape");
-    await click("Recent");
+    await p.locator(".switch").last().focus();
+    await key("ArrowDown");
+    assert.match(await p.locator(":focus").textContent(), /Previous window/);
+    await key("ArrowRight");
+    assert.match(await p.locator(":focus").textContent(), /Recent/);
+    await key("ArrowDown");
+    assert.match(await p.locator(":focus").textContent(), /Advanced mixer/);
+    await key("ArrowUp");
+    await key("ArrowRight");
+    await key("Enter");
     assert.match(
         await p.locator(".recentTitle").first().textContent(),
         /Discord/,

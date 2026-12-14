@@ -510,10 +510,13 @@
             reportFocus();
         }
     }
-    function hide() {
+    function markHidden() {
         hidden = true;
         epoch++;
-        clearTimeout(repeat);
+        cancelPad();
+    }
+    function hide() {
+        markHidden();
         if (native) desktop.hide().catch(notify);
     }
     function changeTab(i: number) {
@@ -771,7 +774,7 @@
         const started = epoch;
         invoke("launch", { action, token: session.generation })
             .then(() => {
-                if (started === epoch) hide();
+                if (started === epoch) markHidden();
             })
             .catch((e) => {
                 if (started === epoch) notify(e);
@@ -904,6 +907,10 @@
         }
         if (tab === 1 && !page && main.contains(focused)) {
             if (key === "ArrowLeft" || key === "ArrowRight") {
+                if (focused.closest(".recentActions")) {
+                    move(main, key);
+                    return;
+                }
                 const c = current && channel(current);
                 if (c)
                     adjust(c, {
@@ -918,9 +925,19 @@
                 return;
             }
             const rows = [
-                ...main.querySelectorAll<HTMLElement>(".switch,.advanced"),
+                ...main.querySelectorAll<HTMLElement>(
+                    ".switch,.recentActions button:first-child,.advanced",
+                ),
             ];
-            const idx = current ? list.indexOf(current) : rows.length - 1;
+            const anchor =
+                focused
+                    .closest(".card")
+                    ?.querySelector<HTMLElement>(".switch") ??
+                focused
+                    .closest(".recentActions")
+                    ?.querySelector<HTMLElement>("button") ??
+                focused;
+            const idx = rows.indexOf(anchor);
             const next = rows[idx + (key === "ArrowUp" ? -1 : 1)];
             if (next) {
                 next.focus();
@@ -1822,7 +1839,7 @@
                         </div>
                     {:else}<p>No windows available</p>{/each}
                     {#if recent.length}
-                        <div class="pair separated">
+                        <div class="pair separated recentActions">
                             <button
                                 title={recent[0].title}
                                 onclick={() => act(recent[0], "focus")}

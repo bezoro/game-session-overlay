@@ -340,6 +340,10 @@ pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result<(), String> {
+    let yield_to_launcher = matches!(
+        action.as_str(),
+        "Playnite" | "Steam" | "Sound settings" | "Task View" | "Game Bar"
+    );
     let owner = handle(&window) as usize;
     worker(move || {
         focus::before_switch(token, owner)?;
@@ -412,7 +416,24 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
         }
         Ok(())
     })
-    .await
+    .await?;
+    // Once Windows accepts a launcher request, do not compete with it by
+    // explicitly activating the previous application as the panel closes.
+    if permitted(token) {
+        window
+            .clone()
+            .run_on_main_thread(move || {
+                if permitted(token) {
+                    if yield_to_launcher {
+                        PREV.lock().unwrap().take();
+                        log("launcher requested, yielding focus");
+                    }
+                    conceal(window);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[test]
