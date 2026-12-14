@@ -34,6 +34,12 @@ pub fn invalidate() {
 fn permitted(token: u32) -> bool {
     !flag("--demo") && GENERATION.load(Ordering::SeqCst) == token
 }
+// Window discovery, binding lookup and executable resolution can outlive focus.
+// Check on the worker at the last point before each native dispatch.
+fn owns_dispatch(token: u32, owner: usize) -> bool {
+    permitted(token) && focus::accepts_input(owner as _)
+}
+
 async fn worker<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -235,13 +241,13 @@ pub async fn act(
             None
         };
         let h = t.identity.handle() as *mut _;
-        if !t.identity.current() || !permitted(token) {
+        if !t.identity.current() || !owns_dispatch(token, owner) {
             return Err("Session changed.".into());
         }
         unsafe {
             match op {
                 Operation::Bring => {
-                    display::bring_here(t.identity, owner, || permitted(token))?;
+                    display::bring_here(t.identity, owner, || owns_dispatch(token, owner))?;
                 }
                 Operation::Close => {
                     if PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
@@ -330,9 +336,7 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
         let uri = match action.as_str() {
             "Task View" | "Game Bar" => {
                 let key = if action == "Task View" { VK_TAB } else { VK_G };
-                return shortcuts::send(&[VK_LWIN, key], || {
-                    permitted(token) && unsafe { GetForegroundWindow() as usize == owner }
-                });
+                return shortcuts::send(&[VK_LWIN, key], || owns_dispatch(token, owner));
             }
             "Steam" => "steam://open/bigpicture",
             "Playnite" => {
@@ -349,7 +353,7 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
                     })
                     .find(|path| path.is_absolute() && path.is_file())
                     .ok_or("Playnite installation not found.")?;
-                if !permitted(token) {
+                if !owns_dispatch(token, owner) {
                     return Err("Session changed.".into());
                 }
                 std::process::Command::new(exe)
@@ -380,7 +384,7 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
             );
         }
         let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        if !permitted(token) {
+        if !owns_dispatch(token, owner) {
             return Err("Session changed".into());
         }
         let result = unsafe {

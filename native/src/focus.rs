@@ -36,6 +36,9 @@ fn queue(window: HWND) -> Option<GUITHREADINFO> {
 }
 
 fn focused(h: HWND) -> bool {
+    if h.is_null() {
+        return false;
+    }
     unsafe {
         GetForegroundWindow() == h
             && IsWindowVisible(h) != 0
@@ -359,4 +362,9 @@ fn steam_handoff_requires_continuous_release() {
     assert!(!release.sample(Duration::from_millis(620), true));
     assert!(!release.sample(Duration::from_millis(739), true));
     assert!(release.sample(Duration::from_millis(740), true));
+}
+
+#[test]
+fn a_missing_owner_cannot_authorize_dispatch() {
+    assert!(!focused(std::ptr::null_mut()));
 }
