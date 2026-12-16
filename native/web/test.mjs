@@ -119,6 +119,26 @@ try {
     assert.equal(await p.locator(".recentTitle").count(), 2);
     await key("Escape");
     await click("System");
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    await click("View + Menu");
+    assert.equal(await p.evaluate(() => localStorage.getItem("controller.activation")), "chord");
+    await p.getByRole("button", { name: /Swap X and Y/ }).click();
+    await p.reload();
+    await p.locator(".hero").waitFor();
+    await p.evaluate(() => {window.nativeKey("ArrowDown"); window.nativeKey("");});
+    assert.equal(await p.locator(".hints kbd").first().textContent().then(s => s.trim()), "Y");
+    await p.evaluate(() => {window.nativeKey("y"); window.nativeKey("");});
+    await p.getByText("Move cursor to corner").waitFor();
+    await click("System");
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    assert.equal(await p.getByRole("button", { name: "View + Menu" }).getAttribute("aria-pressed"), "true");
+    await p.getByRole("button", { name: /Swap X and Y/ }).click();
+    await click("Guide");
+    await p.getByRole("button", { name: /Swap A and B/ }).click();
+    await p.evaluate(() => {window.nativeKey("Enter"); window.nativeKey("");});
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    await p.getByRole("button", { name: /Swap A and B/ }).click();
+    await key("Escape");
     await p.getByRole("button", { name: /Guide display/ }).click();
     await click("Follow game");
     assert.match(

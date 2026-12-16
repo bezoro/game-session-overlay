@@ -8,7 +8,7 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
-| [ ] Open and hide | Partial | [Host](src/main.rs) uses Ctrl+Alt+F10, Ctrl+Alt+F11 for exit and opt-in `--guide`. Restore [saved bindings](../src/ApolloOverlay/Settings/UserSettings.cs), chord, deadzone, Guide opt-out and maximum hold. Test starting held, long hold, reconnect and one short press. |
+| [ ] Open and hide | Partial | [Host](src/main.rs) uses Ctrl+Alt+F10, Ctrl+Alt+F11 for exit and opt-in `--guide`. Guide, View + Menu, Off and face button swaps persist. Stick deadzone and maximum hold use selectable presets. Test starting held, long hold, reconnect and one short press. |
 | [ ] Navigate and adjust | Present | [UI](web/src/App.svelte), [navigation](web/src/navigation.ts) and [slider](web/src/Volume.svelte) support keyboard, pointer and controller. Check D-pad traversal past the slider, LT/RT single steps and acceleration, drag, mute without losing the value, prompts and cursor takeover on both monitors. |
 | [ ] Open over a launcher | Partial | [Focus checks](src/focus.rs) gate navigation. Test Playnite fullscreen and Steam Big Picture independently. Confirm one navigation event reaches only the panel. Refuse activation and verify recovery. Foreground focus cannot guarantee exclusive XInput access. |
 | [ ] Return focus safely | Partial | A 120 ms quiet interval checks controller state and selected keys. A disconnected slot counts as quiet. Compare with [WPF handoff](../docs/controller-isolation.md). Hold A/B, Enter and Escape, disconnect mid-press, change focus and cancel before dispatch. No unintended launch, back or repeated shortcut. |

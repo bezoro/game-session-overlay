@@ -1027,7 +1027,62 @@
         clearTimeout(repeat);
         onRelease = undefined;
     }
-    function controller(key: string | null) {
+    const activationLabels = {
+        guide: "Guide",
+        chord: "View + Menu",
+        off: "Off",
+    };
+    type Activation = keyof typeof activationLabels;
+    const storedKey = localStorage.getItem("controller.activation");
+    let activation = $state<Activation>(
+        storedKey === "off" || storedKey === "chord" ? storedKey : "guide",
+    );
+    let swapAB = $state(localStorage.getItem("controller.swapAB") === "true");
+    let swapXY = $state(localStorage.getItem("controller.swapXY") === "true");
+    const thresholds = [8000, 12000, 16000, 19000, 22000, 25000, 28000];
+    const limits = [500, 1000, 1500, 2000, 2500, 3000];
+    function storedChoice(name: string, choices: number[], fallback: number) {
+        const value = Number(localStorage.getItem(name));
+        return choices.includes(value) ? value : fallback;
+    }
+    let deadzone = $state(storedChoice("controller.deadzone", thresholds, 19000));
+    let holdMs = $state(storedChoice("controller.holdMs", limits, 2000));
+    let updatingKey = $state(false);
+    async function setActivation(key: Activation, zone = deadzone, limit = holdMs) {
+        if (updatingKey) return;
+        updatingKey = true;
+        try {
+            if (native && !(await invoke<boolean>("configure_controls", { settings: { key, deadzone: zone, holdMs: limit } })) && key !== "off")
+                notify("Start with --guide to enable controller shortcuts");
+            localStorage.setItem("controller.activation", key);
+            localStorage.setItem("controller.deadzone", String(zone));
+            localStorage.setItem("controller.holdMs", String(limit));
+            deadzone = zone;
+            holdMs = limit;
+            activation = key;
+        } catch (error) {
+            notify(error);
+        } finally {
+            updatingKey = false;
+        }
+    }
+    function toggleButtons(pair: "AB" | "XY") {
+        const next = !(pair === "AB" ? swapAB : swapXY);
+        localStorage.setItem("controller.swap" + pair, String(next));
+        if (pair === "AB") swapAB = next;
+        else swapXY = next;
+    }
+    function mappedButton(key: string) {
+        if (swapAB && (key === "A" || key === "B")) return key === "A" ? "B" : "A";
+        if (swapXY && (key === "X" || key === "Y")) return key === "X" ? "Y" : "X";
+        return key;
+    }
+    function controller(physical: string | null) {
+        const key = physical === "Enter" || physical === "Escape"
+            ? (mappedButton("A") === "A" ? physical : physical === "Enter" ? "Escape" : "Enter")
+            : physical === "x" || physical === "y"
+                ? mappedButton(physical.toUpperCase()).toLowerCase()
+                : physical;
         const pendingRelease = onRelease;
         cancelPad();
         if (key === null || hidden || !document.hasFocus()) return;
@@ -1098,7 +1153,7 @@
             },
         });
         if (native)
-            invoke("ready", { placement: placementValue() }).catch(notify);
+            invoke("ready", { placement: placementValue(), settings: { key: activation, deadzone, holdMs } }).catch(notify);
         else show();
         const interval = setInterval(() => {
             time();
@@ -1133,7 +1188,7 @@
     }}
 />
 {#snippet hint(key: string)}<kbd class:trigger={key === "LT" || key === "RT"}>
-        {pad ? key : (names[key] ?? key)}
+        {pad ? mappedButton(key) : (names[key] ?? key)}
     </kbd>{/snippet}
 {#snippet shield(value: boolean | null)}
     {#if value !== false}<span
@@ -1655,6 +1710,32 @@
                                 i
                             ]}{#if accent === profile.accent}<Check />{/if}
                         </button>{/each}
+                {:else if page === "Controller shortcuts"}
+                    <h2>Controller shortcuts</h2>
+                    <h3>Open and hide</h3>
+                    {#each Object.entries(activationLabels) as [value, label]}
+                        <button class="row" aria-pressed={activation === value}
+                            onclick={() => setActivation(value as Activation)}>
+                            {label}
+                            {#if activation === value}<Check />{/if}
+                        </button>
+                    {/each}
+                    {#if activation !== "off"}
+                        <button class="row" onclick={() => setActivation(activation, deadzone, limits[(limits.indexOf(holdMs) + 1) % limits.length])}>
+                            Maximum hold<small>{holdMs / 1000} s</small>
+                        </button>
+                    {/if}
+                    <p>Ctrl + Alt + F10 also opens the overlay.</p>
+                    <button class="row" onclick={() => setActivation(activation, thresholds[(thresholds.indexOf(deadzone) + 1) % thresholds.length])}>
+                        Stick deadzone<small>{Math.round(deadzone / 32767 * 100)}%</small>
+                    </button>
+                    <h3>Button layout</h3>
+                    <button class="row" aria-pressed={swapAB} onclick={() => toggleButtons("AB")}>
+                        Swap A and B<small>{swapAB ? "B selects" : "A selects"}</small>
+                    </button>
+                    <button class="row" aria-pressed={swapXY} onclick={() => toggleButtons("XY")}>
+                        Swap X and Y<small>{swapXY ? "Y options" : "X options"}</small>
+                    </button>
                 {:else if page === "Preferences"}
                     <h2>{page}</h2>
                     <button
@@ -1959,6 +2040,9 @@
                             {session.controller || "Disconnected"}
                         </small>
                     </div>
+                    <button class="row" onclick={() => go("Controller shortcuts")}>
+                        <Gamepad2 />Controller shortcuts<small>{activationLabels[activation]}</small><ChevronRight />
+                    </button>
                     <h3>Settings</h3>
                     {@render setting("Appearance")}{@render setting(
                         "Preferences",

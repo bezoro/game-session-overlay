@@ -332,15 +332,15 @@ fn shortcuts(w: WebviewWindow) {
     }
 }
 type Input = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
-fn direction(g: XINPUT_GAMEPAD) -> &'static str {
+fn direction(g: XINPUT_GAMEPAD, deadzone: i16) -> &'static str {
     let b = g.wButtons;
-    if b & 1 != 0 || g.sThumbLY > 19000 {
+    if b & 1 != 0 || g.sThumbLY > deadzone {
         "ArrowUp"
-    } else if b & 2 != 0 || g.sThumbLY < -19000 {
+    } else if b & 2 != 0 || g.sThumbLY < -deadzone {
         "ArrowDown"
-    } else if b & 4 != 0 || g.sThumbLX < -19000 {
+    } else if b & 4 != 0 || g.sThumbLX < -deadzone {
         "ArrowLeft"
-    } else if b & 8 != 0 || g.sThumbLX > 19000 {
+    } else if b & 8 != 0 || g.sThumbLX > deadzone {
         "ArrowRight"
     } else if b & 0x1000 != 0 {
         "Enter"
@@ -384,6 +384,41 @@ fn analog_trigger_bands() {
     assert_eq!(pressure(255, 255, 10), 0);
 }
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ActivationKey {
+    #[default]
+    Guide,
+    Chord,
+    Off,
+}
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Controls {
+    key: ActivationKey,
+    deadzone: i16,
+    hold_ms: u16,
+}
+const DEFAULT_CONTROLS: Controls = Controls {
+    key: ActivationKey::Guide,
+    deadzone: 19000,
+    hold_ms: 2000,
+};
+impl Default for Controls {
+    fn default() -> Self {
+        DEFAULT_CONTROLS
+    }
+}
+static CONTROLS: Mutex<Controls> = Mutex::new(DEFAULT_CONTROLS);
+
+#[tauri::command]
+fn configure_controls(mut settings: Controls) -> bool {
+    settings.deadzone = settings.deadzone.clamp(8000, 28000);
+    settings.hold_ms = settings.hold_ms.clamp(500, 3000);
+    *CONTROLS.lock().unwrap() = settings;
+    flag("--guide")
+}
+
 #[derive(Default)]
 struct GuidePress {
     released: bool,
@@ -391,7 +426,7 @@ struct GuidePress {
 }
 
 impl GuidePress {
-    fn sample(&mut self, now: Instant, down: bool) -> bool {
+    fn sample(&mut self, now: Instant, down: bool, hold_ms: u16) -> bool {
         if down {
             if self.released {
                 self.started.get_or_insert(now);
@@ -401,7 +436,7 @@ impl GuidePress {
         self.released = true;
         self.started
             .take()
-            .is_some_and(|start| now.duration_since(start) <= Duration::from_secs(2))
+            .is_some_and(|start| now.duration_since(start) <= Duration::from_millis(hold_ms.into()))
     }
 }
 
@@ -409,13 +444,13 @@ impl GuidePress {
 fn guide_needs_a_fresh_short_press() {
     let mut press = GuidePress::default();
     let start = Instant::now();
-    assert!(!press.sample(start, true));
-    assert!(!press.sample(start, false));
-    assert!(!press.sample(start, true));
-    assert!(!press.sample(start + Duration::from_secs(3), false));
-    assert!(!press.sample(start + Duration::from_secs(4), true));
-    assert!(press.sample(start + Duration::from_secs(5), false));
-    assert!(!press.sample(start + Duration::from_secs(5), false));
+    assert!(!press.sample(start, true, 2000));
+    assert!(!press.sample(start, false, 2000));
+    assert!(!press.sample(start, true, 2000));
+    assert!(!press.sample(start + Duration::from_secs(3), false, 2000));
+    assert!(!press.sample(start + Duration::from_secs(4), true, 2000));
+    assert!(press.sample(start + Duration::from_secs(5), false, 2000));
+    assert!(!press.sample(start + Duration::from_secs(5), false, 2000));
 }
 
 // Only the input reader writes this slot. Battery reads follow the same pad.
@@ -432,9 +467,18 @@ struct Slot {
 struct Pads {
     slots: [Slot; 4],
     owner: Option<u32>,
+    settings: Controls,
 }
 
 impl Pads {
+    fn configure(&mut self, settings: Controls) {
+        if self.settings != settings {
+            self.settings = settings;
+            for slot in &mut self.slots {
+                slot.guide = GuidePress::default();
+            }
+        }
+    }
     // A pad must first supply a neutral sample before a fresh input can take over.
     // A Guide release belongs only to the same continuously connected slot.
     fn sample(
@@ -451,11 +495,21 @@ impl Pads {
                 continue;
             };
             slot.connected = true;
-            let down = pad.wButtons & 1024 != 0;
-            if slot.guide.sample(now, down) {
+            let mask = match self.settings.key {
+                ActivationKey::Guide => 0x400,
+                ActivationKey::Chord => XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START,
+                ActivationKey::Off => 0,
+            };
+            let held = pad.wButtons & mask;
+            let down = held != 0;
+            // A partial chord neither arms nor completes a press.
+            if mask != 0
+                && (held == mask || !down)
+                && slot.guide.sample(now, down, self.settings.hold_ms)
+            {
                 guide.get_or_insert(i as u32);
             }
-            let quiet = direction(pad).is_empty()
+            let quiet = direction(pad, self.settings.deadzone).is_empty()
                 && pad.bLeftTrigger < 30
                 && pad.bRightTrigger < 30
                 && !down;
@@ -531,7 +585,12 @@ fn controller(w: WebviewWindow) {
                 let _ = w.set_cursor_visible(true);
                 let _ = w.eval("window.nativeMouse()");
             }
-            if !active && !guide {
+            let mut settings = *CONTROLS.lock().unwrap();
+            if !guide {
+                settings.key = ActivationKey::Off;
+            }
+            pads.configure(settings);
+            if !active && settings.key == ActivationKey::Off {
                 pads = Pads::default();
                 probe = Instant::now();
                 trigger_ready = false;
@@ -598,7 +657,7 @@ fn controller(w: WebviewWindow) {
                 toggle(&w, destination, found)
             }
             let k = if found.is_some() {
-                direction(gamepad)
+                direction(gamepad, settings.deadzone)
             } else {
                 ""
             };
@@ -649,7 +708,8 @@ fn controller(w: WebviewWindow) {
     }
 }
 #[tauri::command]
-fn ready(window: WebviewWindow, placement: Placement) {
+fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>) {
+    configure_controls(settings.unwrap_or_default());
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
@@ -718,10 +778,13 @@ mod tests {
             (0, ""),
         ] {
             assert_eq!(
-                direction(XINPUT_GAMEPAD {
-                    wButtons: mask,
-                    ..Default::default()
-                }),
+                direction(
+                    XINPUT_GAMEPAD {
+                        wButtons: mask,
+                        ..Default::default()
+                    },
+                    19000
+                ),
                 key
             );
         }
@@ -765,6 +828,7 @@ fn main() {
             artwork::artwork,
             captures::gallery,
             captures::preview,
+            configure_controls,
             guide_display,
             displays,
             controller_cursor,
@@ -786,4 +850,53 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Tauri runtime");
+}
+
+#[test]
+fn chord_waits_for_both_releases_and_ignores_held_switches() {
+    let mut pads = Pads::default();
+    let mut sample = |key, buttons| {
+        pads.configure(Controls {
+            key,
+            ..Default::default()
+        });
+        let mut states = [None; 4];
+        states[0] = Some(XINPUT_GAMEPAD {
+            wButtons: buttons,
+            ..Default::default()
+        });
+        pads.sample(Instant::now(), &states, false).1
+    };
+    use ActivationKey::*;
+    for buttons in [48, 16, 0, 16, 0, 1024, 0, 32, 48, 16] {
+        assert!(!sample(Chord, buttons));
+    }
+    assert!(sample(Chord, 0));
+    assert!(!sample(Chord, 0));
+    assert!(!sample(Chord, 48));
+    assert!(!sample(Guide, 1024));
+    assert!(!sample(Guide, 0));
+    for buttons in [0, 1024, 0, 48, 0] {
+        assert!(!sample(Off, buttons));
+    }
+}
+
+#[test]
+fn configured_stick_and_hold_thresholds() {
+    let pad = XINPUT_GAMEPAD {
+        sThumbLX: -15000,
+        ..Default::default()
+    };
+    assert_eq!(direction(pad, 19000), "");
+    assert_eq!(direction(pad, 12000), "ArrowLeft");
+    let start = Instant::now();
+    for (elapsed, expected) in [(500, true), (501, false)] {
+        let mut press = GuidePress::default();
+        press.sample(start, false, 500);
+        press.sample(start, true, 500);
+        assert_eq!(
+            press.sample(start + Duration::from_millis(elapsed), false, 500),
+            expected
+        );
+    }
 }

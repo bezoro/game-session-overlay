@@ -71,3 +71,7 @@ Low and empty XInput readings trigger an in-panel warning. A streaming client ma
 ### Local artwork
 
 The game card uses Steam library artwork when a local installation manifest matches the game directory and a cached hero or header JPEG is available. Apps uses local executable icons where available. Missing assets fall back to the built-in designs. No network lookup is required.
+
+### Controller shortcuts
+
+System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.
