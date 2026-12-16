@@ -304,6 +304,27 @@ try {
     assert.equal(await animation(), "slide");
     await p.evaluate(() => window.nativeShow(0, true));
     assert.equal(await animation(), "none");
+    const titlePage = await browser.newPage();
+    await titlePage.addInitScript(()=>{
+window.isTauri=true;window.__TAURI_INTERNALS__={async invoke(cmd,args){
+if(cmd==="ready")return window.nativeShow();
+if(cmd==="session")return {generation:1,windows:[{id:"1",title:"Monster Hunter Wilds",process:"MonsterHunterWilds.exe",pid:1,elevated:false,gameLibrary:true}],foreground:"1",opening:"1",steam:true,controller:"Full",demo:false,elevated:false};
+if(cmd==="mixer")return {channels:[{pid:1,id:"1",percent:70,active:true}],microphone:{id:"1",muted:true}};
+return null;
+}};
+});
+    await titlePage.goto(server.resolvedUrls.local[0]);
+    const title = titlePage.locator(".hero strong");
+    for (const height of [684, 964, 1368, 2052]) {
+        await titlePage.setViewportSize({width:Math.round(height * 55 / 95),height});
+        await title.waitFor();
+        assert.equal((await title.textContent()).trim(), "Monster Hunter Wilds");
+        await titlePage.waitForFunction(() => {
+            const el = document.querySelector(".hero strong");
+            return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1;
+        },null,{timeout:2000});
+    }
+    await titlePage.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },
     });

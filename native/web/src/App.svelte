@@ -338,7 +338,30 @@
         );
     }
     function appName(t: Target) {
-        return t.process.replace(/\.exe$/i, "");
+        const base = t.process.replace(/\.exe$/i, "");
+        if (!t.gameLibrary && !(t.id === session.foreground && session.steam)) return base;
+        const title = t.title.trim().replace(/(?:\.steam| - steam)\s*$/i, "");
+        if (title && title.toLowerCase() !== base.toLowerCase()) return title;
+        return base.replace(/\.steam$/i, "").replace(/([a-z])([A-Z])/g, "$1 $2");
+    }
+    function fitTitle(node: HTMLElement) {
+        const card = node.parentElement!;
+        function fit() {
+            if (!card.clientWidth) return;
+            node.style.fontSize = "";
+            node.style.whiteSpace = "nowrap";
+            if (node.scrollWidth > node.clientWidth) {
+                const factor = 2 * node.clientWidth / node.scrollWidth;
+                node.style.fontSize = Math.max(1.35, factor - 0.02) + "em";
+                if (node.scrollWidth > node.clientWidth) node.style.whiteSpace = "normal";
+            }
+        }
+        const resize = new ResizeObserver(fit);
+        resize.observe(card);
+        const text = new MutationObserver(fit);
+        text.observe(node, {subtree:true, characterData:true, childList:true});
+        fit();
+        return {destroy(){resize.disconnect(); text.disconnect();}};
     }
     let playbackDevices = $state<Playback | null>(null);
     let changingOutput = $state(false);
@@ -1815,8 +1838,8 @@
                                 >
                                     <Brand name="steam" />
                                 </span>{/if}
-                            <strong>
-                                {session.demo ? t.title : appName(t)}
+                            <strong use:fitTitle title={appName(t)}>
+                                {appName(t)}
                             </strong>
                             <span>
                                 <Play fill="currentColor" />{session.demo

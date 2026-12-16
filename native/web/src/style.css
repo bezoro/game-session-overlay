@@ -282,8 +282,12 @@ main {
 }
 .hero strong {
     font-size: 2em;
-    max-width: 87%;
-    text-overflow: ellipsis;
+    width: 87%;
+    line-height: 1.34;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     white-space: nowrap;
     overflow: hidden;
     letter-spacing: -0.045em;

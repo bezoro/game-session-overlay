@@ -54,7 +54,6 @@ pub struct Target {
     pub id: String,
     pub title: String,
     pub process: String,
-    #[serde(skip)]
     pub game_library: bool,
     #[serde(skip)]
     pub executable: String,

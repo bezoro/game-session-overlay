@@ -5,6 +5,7 @@ export interface Target {
     pid: number;
     title: string;
     process: string;
+    gameLibrary?: boolean;
     elevated: boolean | null;
     minimized: boolean;
     maximized: boolean;
