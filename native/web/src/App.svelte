@@ -93,7 +93,8 @@
             session.windows.find((x) => x.id === session.foreground),
         ),
         target = $derived(session.windows.find((x) => x.id === selected));
-    const bannerId = $derived(session.demo || hidden ? undefined : game?.id);
+    // Keep only the current game's artwork through B, Escape and Guide hides.
+    const bannerId = $derived(session.demo ? undefined : game?.id);
     let banner = $state<string>();
     $effect(() => {
         const id = bannerId;
@@ -568,8 +569,8 @@
         cancelPad();
     }
     function hide() {
-        markHidden();
         if (native) desktop.hide().catch(notify);
+        else markHidden();
     }
     let startWithWindows = $state<boolean | null>(null);
     let startupBusy = $state(false);
@@ -848,7 +849,6 @@
         const started = epoch;
         try {
             await invoke("type_text", { text, token: session.generation, id: session.opening });
-            if (started === epoch) markHidden();
         } catch (error) {
             if (started === epoch) notify(error);
         }
@@ -860,9 +860,6 @@
         }
         const started = epoch;
         invoke(action === "Screenshot" ? "capture_display" : "launch", { action, token: session.generation })
-            .then(() => {
-                if (started === epoch) markHidden();
-            })
             .catch((e) => {
                 if (started === epoch) notify(e);
             });
@@ -1195,6 +1192,7 @@
         time();
         Object.assign(window, {
             nativeShow: show,
+            nativeHidden: markHidden,
             nativeKey: controller,
             nativePadChanged: refresh,
             nativePressure,
@@ -1266,7 +1264,8 @@
 <article
     class:pointer
     class:pad
-    class:hidden
+    class:hidden={hidden && !native}
+    data-hidden={hidden}
     style:--accent={profile.accent}
     style:--scale={profile.scale / 100}
 >

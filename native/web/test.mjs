@@ -305,14 +305,36 @@ try {
     await p.evaluate(() => window.nativeShow(0, true));
     assert.equal(await animation(), "none");
     const titlePage = await browser.newPage();
-    await titlePage.addInitScript(()=>{
-window.isTauri=true;window.__TAURI_INTERNALS__={async invoke(cmd,args){
-if(cmd==="ready")return window.nativeShow();
-if(cmd==="session")return {generation:1,windows:[{id:"1",title:"Monster Hunter Wilds",process:"MonsterHunterWilds.exe",pid:1,elevated:false,gameLibrary:true}],foreground:"1",opening:"1",steam:true,controller:"Full",demo:false,elevated:false};
-if(cmd==="mixer")return {channels:[{pid:1,id:"1",percent:70,active:true}],microphone:{id:"1",muted:true}};
-return null;
-}};
-});
+    await titlePage.addInitScript(() => {
+        window.isTauri = true;
+        window.artReads = 0;
+        window.gameId = "1";
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow();
+                if (cmd === "conceal") return window.nativeHidden();
+                if (cmd === "artwork" && args.banner) {
+                    window.artReads++;
+                    return "/landscape.png?game=" + args.id;
+                }
+                if (cmd === "session") return {
+                    generation: 1,
+                    windows: [{
+                        id: window.gameId, title: "Monster Hunter Wilds",
+                        process: "MonsterHunterWilds.exe", pid: 1,
+                        elevated: false, gameLibrary: true,
+                    }],
+                    foreground: window.gameId, opening: window.gameId,
+                    steam: true, controller: "Full", demo: false, elevated: false,
+                };
+                if (cmd === "mixer") return {
+                    channels: [{pid:1, id:"1", percent:70, active:true}],
+                    microphone: {id:"1", muted:true},
+                };
+                return null;
+            },
+        };
+    });
     await titlePage.goto(server.resolvedUrls.local[0]);
     const title = titlePage.locator(".hero strong");
     for (const height of [684, 964, 1368, 2052]) {
@@ -324,6 +346,20 @@ return null;
             return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1;
         },null,{timeout:2000});
     }
+    const art = () => titlePage.locator(".hero").evaluate(el => el.style.getPropertyValue("--game-art"));
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => {window.nativeKey("Escape"); window.nativeKey("");});
+    await titlePage.locator('article[data-hidden="true"]').waitFor({state:"attached", timeout:2000});
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeShow(2, true));
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeHidden());
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeShow(2, true));
+    assert.equal(await titlePage.evaluate(() => window.artReads), 1);
+    await titlePage.evaluate(() => {window.gameId = "2"; return window.nativeShow(3, true);});
+    assert.match(await art(), /game=2/);
+    assert.equal(await titlePage.evaluate(() => window.artReads), 2);
     await titlePage.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },

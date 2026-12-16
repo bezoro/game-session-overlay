@@ -331,7 +331,11 @@ fn finish_hide(window: WebviewWindow, park_cursor: bool) {
             SetForegroundWindow(t);
         }
         let _ = window.hide();
-        budget(&window, true);
+        if IsWindowVisible(h) == 0 {
+            // All close paths update the WebView only after Windows hides the panel.
+            let _ = window.eval("window.nativeHidden?.()");
+            budget(&window, true);
+        }
         let after = GetForegroundWindow();
         if valid
             && after != t
