@@ -102,3 +102,31 @@ fn only_real_motion_takes_over_with_or_without_parking() {
         assert!(tracking.is_none());
     }
 }
+
+// One move after handoff. Never clip the mouse or fight a game that recenters it.
+pub fn move_to_corner(target: Identity, generation: u32) {
+    unsafe {
+        let h = target.handle() as HWND;
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as _,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info) == 0
+            || IsIconic(h) != 0
+            || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+                .iter()
+                .any(|k| GetAsyncKeyState(*k as i32) < 0)
+            || !target.current()
+            || desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) != generation
+            || GetForegroundWindow() != h
+        {
+            return;
+        }
+        let r = info.rcMonitor;
+        let point = (r.right - 1, r.bottom - 1);
+        if SetCursorPos(point.0, point.1) == 0 || position() != Some(point) {
+            log("Pointer movement restricted");
+        }
+    }
+}

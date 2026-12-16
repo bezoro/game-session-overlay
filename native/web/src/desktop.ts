@@ -52,6 +52,7 @@ export type Operation =
     | "steam"
     | "bring"
     | "focus"
+    | "park"
     | "minimize"
     | "maximize"
     | "restore"

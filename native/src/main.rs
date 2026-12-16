@@ -210,7 +210,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
 fn conceal(window: WebviewWindow) {
     focus::dismiss(window)
 }
-fn finish_hide(window: WebviewWindow) {
+fn finish_hide(window: WebviewWindow, park_cursor: bool) {
     cursor::restore();
     let _ = window.set_cursor_visible(true);
     let h = handle(&window);
@@ -254,6 +254,9 @@ fn finish_hide(window: WebviewWindow) {
                             == desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire)
                             && GetForegroundWindow() as usize == target
                         {
+                            if park_cursor {
+                                cursor::move_to_corner(t.identity, generation);
+                            }
                             desktop::record_foreground(&t);
                             break "confirmed";
                         }

@@ -89,6 +89,7 @@ try {
         "41%",
     );
     await key("x");
+    await p.getByText("Move cursor to corner").waitFor();
     await click("Move to this display");
     assert.match(
         await p.locator("aside").textContent(),

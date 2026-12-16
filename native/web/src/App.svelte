@@ -2,6 +2,7 @@
     import type { Playback } from "./desktop";
     import { onMount, tick } from "svelte";
     import KeyboardPanel from "./KeyboardPanel.svelte";
+    import { MousePointer2 } from "@lucide/svelte";
     import AppIcon from "./AppIcon.svelte";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
@@ -620,13 +621,13 @@
                     t.maximized = op === "maximize";
                 }
                 if (op === "pin" || op === "unpin") t.pinned = op === "pin";
-                if (op === "focus" || op === "maximize" || op === "restore") {
+                if (op === "park" || op === "focus" || op === "maximize" || op === "restore") {
                     hide();
                     return;
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
-                if (["focus", "steam", "maximize", "restore"].includes(op))
+                if (["focus", "park", "steam", "maximize", "restore"].includes(op))
                     return;
                 notify(
                     op === "bring"
@@ -1251,6 +1252,9 @@
                         <Headphones />Audio sessions<ChevronRight />
                     </button>
                     <h3>Window</h3>
+                    <button class="row" onclick={() => act(t, "park")}>
+                        <MousePointer2 />Move cursor to corner
+                    </button>
                     <button class="row" onclick={() => act(t, "bring")}>
                         <Monitor />Move to this display
                     </button>

@@ -294,7 +294,11 @@ pub fn dismiss_for_capture(window: WebviewWindow, request: captures::Request) {
 pub fn dismiss_to_type(window: WebviewWindow, text: shortcuts::Composition) {
     dismiss_to(window, AfterHide::Type(text))
 }
+pub fn dismiss_and_park(window: WebviewWindow) {
+    dismiss_to(window, AfterHide::Park);
+}
 enum AfterHide {
+    Park,
     Type(shortcuts::Composition),
     Return,
     Steam(Identity, steam::Shortcut),
@@ -317,7 +321,7 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
                     log("release timeout");
                 }
                 let app = window.app_handle().clone();
-                super::finish_hide(window);
+                super::finish_hide(window, released && matches!(action, AfterHide::Park));
                 if matches!(action, AfterHide::Exit) {
                     app.exit(0);
                 }

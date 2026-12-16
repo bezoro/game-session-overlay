@@ -206,6 +206,7 @@ pub async fn playback(
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Focus,
+    Park,
     Bring,
     Steam,
     Minimize,
@@ -222,11 +223,16 @@ pub async fn act(
     op: Operation,
     token: u32,
 ) -> Result<(), String> {
+    let park = matches!(op, Operation::Park);
     let shortcut = matches!(op, Operation::Steam);
     // SW_MAXIMIZE and SW_RESTORE also activate the destination.
     let focus = matches!(
         op,
-        Operation::Focus | Operation::Steam | Operation::Maximize | Operation::Restore
+        Operation::Focus
+            | Operation::Park
+            | Operation::Steam
+            | Operation::Maximize
+            | Operation::Restore
     );
     let owner = handle(&window) as usize;
     let (target, binding) = worker(move || {
@@ -286,7 +292,9 @@ pub async fn act(
                     let state = match op {
                         Operation::Minimize => SW_SHOWMINNOACTIVE,
                         Operation::Maximize => SW_MAXIMIZE,
-                        Operation::Focus | Operation::Steam if !t.minimized => SW_SHOWNA,
+                        Operation::Focus | Operation::Park | Operation::Steam if !t.minimized => {
+                            SW_SHOWNA
+                        }
                         _ => SW_RESTORE,
                     };
                     if ShowWindowAsync(h, state) == 0 {
@@ -306,6 +314,8 @@ pub async fn act(
                     *PREV.lock().unwrap() = Some(target);
                     if let Some(binding) = binding {
                         focus::dismiss_with_steam(window, target, binding);
+                    } else if park {
+                        focus::dismiss_and_park(window);
                     } else {
                         conceal(window);
                     }
