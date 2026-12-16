@@ -186,6 +186,14 @@ try {
     await click("Cancel");
     assert.equal(await p.locator(".tile").count(), 2);
     await click("Preferences");
+    const startup = p.getByRole("button", {name:/Start with Windows/});
+    assert.equal(await startup.getAttribute("aria-pressed"), "true");
+    await startup.click();
+    assert.equal(await startup.getAttribute("aria-pressed"), "false");
+    await key("Escape");
+    await click("Preferences");
+    assert.equal(await startup.getAttribute("aria-pressed"), "false");
+    await startup.click();
     await key("Escape");
     assert.equal(
         await p.evaluate(() => document.activeElement.textContent.trim()),
@@ -288,6 +296,14 @@ try {
     await pad("Escape");
     await pad("");
     assert.equal(await p.locator("article.hidden").count(), 1);
+    await p.emulateMedia({ reducedMotion: "no-preference" });
+    const animation = () => p.locator(".screen").evaluate(el => getComputedStyle(el).animationName);
+    await p.evaluate(() => window.nativeShow(0, true));
+    assert.equal(await animation(), "none");
+    await key("PageDown");
+    assert.equal(await animation(), "slide");
+    await p.evaluate(() => window.nativeShow(0, true));
+    assert.equal(await animation(), "none");
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },
     });

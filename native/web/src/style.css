@@ -232,7 +232,7 @@ main {
     padding: 0.72em 0.15em;
     scroll-padding: 0.4em;
 }
-.screen {
+.screen.slideTab {
     animation: slide 0.2s ease-out;
 }
 .detail {

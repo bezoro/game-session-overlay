@@ -75,3 +75,9 @@ The game card uses Steam library artwork when a local installation manifest matc
 ### Controller shortcuts
 
 System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.
+
+### Windows integration
+
+Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location. The WPF scheduled task is managed separately.
+
+On a monitor change, the host verifies physical bounds before showing the panel and again when applying the profile side. Diagnostics report the detected screen and actual panel rectangle.

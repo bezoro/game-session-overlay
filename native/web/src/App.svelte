@@ -65,6 +65,7 @@
         LB: "PgUp",
         RB: "PgDn",
     };
+    let slideTab = $state(false);
     let tab = $state(0),
         page = $state(""),
         pad = $state(false),
@@ -500,6 +501,7 @@
         pad = fromPad;
         pointer = false;
         windowFocused = document.hasFocus();
+        slideTab = false;
         hidden = false;
         const opening = ++epoch;
         loading = false;
@@ -546,11 +548,34 @@
         markHidden();
         if (native) desktop.hide().catch(notify);
     }
+    let startWithWindows = $state<boolean | null>(null);
+    let startupBusy = $state(false);
+    let startupError = $state("");
+    let demoStartup = true;
+    async function checkStartup(enabled?: boolean) {
+        if (startupBusy) return;
+        startupBusy = true;
+        startupError = "";
+        try {
+            if (session.demo) {
+                if (enabled !== undefined) demoStartup = enabled;
+                startWithWindows = demoStartup;
+            } else {
+                startWithWindows = await invoke<boolean>("startup", { enabled: enabled ?? null });
+            }
+        } catch (error) {
+            startWithWindows = null;
+            startupError = String(error);
+        } finally {
+            startupBusy = false;
+        }
+    }
     function changeTab(i: number) {
         document.documentElement.style.setProperty(
             "--dir",
             i > tab ? "15%" : "-15%",
         );
+        slideTab = tab !== (i + 3) % 3;
         tab = (i + 3) % 3;
         page = "";
         trail = [];
@@ -560,6 +585,7 @@
         main.scrollTop = 0;
     }
     function go(next: string, t?: Target) {
+        slideTab = false;
         trail.push({
             page,
             index: items(main).indexOf(document.activeElement as HTMLElement),
@@ -567,6 +593,7 @@
         });
         if (t) selected = t.id;
         page = next;
+        if (next === "Preferences") void checkStartup();
         if (next === "Edit profile") profileName = profile.name;
         if (
             next === "Edit profile" ||
@@ -1278,6 +1305,7 @@
         {#key tab + page}
             <div
                 class="screen"
+                class:slideTab
                 class:detail={!!page}
                 class:home={!page && !tab}
             >
@@ -1764,6 +1792,14 @@
                     >
                         Panel side<small>{profile.side}</small>
                     </button>
+                    <h3>Windows</h3>
+                    <button class="row" aria-pressed={startWithWindows ?? undefined}
+                        aria-busy={startupBusy}
+                        onclick={() => checkStartup(startWithWindows === null ? undefined : !startWithWindows)}>
+                        Start with Windows<small>{startupBusy ? "Checking…" : startWithWindows === null ? "Retry" : startWithWindows ? "On" : "Off"}</small>
+                    </button>
+                    {#if startupError}<p role="alert">{startupError}</p>
+                    {:else}<p>Start hidden at sign-in. Use the tray icon to show the overlay or exit.</p>{/if}
                 {:else if page}
                     <h2>{page}</h2>
                     <button onclick={() => back()}>Back</button>

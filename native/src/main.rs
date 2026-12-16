@@ -6,6 +6,7 @@ mod desktop;
 mod display;
 mod focus;
 mod instance;
+mod integration;
 mod shortcuts;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
@@ -823,6 +824,11 @@ fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>
         return;
     }
     log("ready");
+    if let Err(e) = integration::tray(&window) {
+        log(&format!("Tray unavailable: {e}"));
+    } else {
+        log("Tray registered");
+    }
     if flag("--blur") {
         let kind: i32 = 3;
         let hr =
@@ -941,6 +947,7 @@ fn main() {
             frame,
             conceal,
             quit,
+            integration::startup,
             desktop::session,
             desktop::act,
             desktop::mixer,
