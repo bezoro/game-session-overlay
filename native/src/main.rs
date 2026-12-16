@@ -130,6 +130,122 @@ fn controller_cursor(window: WebviewWindow, hide: bool) {
     }
     let _ = window.set_cursor_visible(!(hide && active));
 }
+use windows_sys::Win32::Foundation::{HWND, RECT};
+
+fn panel_bounds(r: RECT, right: bool) -> (i32, i32, i32, i32) {
+    let width = r.right - r.left;
+    let height = r.bottom - r.top;
+    let pw = (height * 55 / 100).min(width * 96 / 100);
+    let x = if right {
+        r.right - pw - width / 50
+    } else {
+        r.left + width / 50
+    };
+    (x, r.top + height / 40, pw, height * 95 / 100)
+}
+
+fn place_panel(h: HWND, r: RECT, right: bool) -> Result<(), &'static str> {
+    let desired = panel_bounds(r, right);
+    let (x, y, w, height) = desired;
+    // A monitor transition can synchronously apply Windows' suggested DPI rect.
+    // Check physical pixels after the move and correct once before showing.
+    unsafe {
+        for attempt in 0..=2 {
+            let mut actual = RECT::default();
+            if GetWindowRect(h, &mut actual) == 0 {
+                return Err("Panel bounds unavailable");
+            }
+            let bounds = (
+                actual.left,
+                actual.top,
+                actual.right - actual.left,
+                actual.bottom - actual.top,
+            );
+            if bounds == desired {
+                log(&format!("panel={bounds:?} placement_passes={attempt}"));
+                return Ok(());
+            }
+            if attempt == 2 || SetWindowPos(h, HWND_TOPMOST, x, y, w, height, SWP_NOACTIVATE) == 0 {
+                break;
+            }
+        }
+    }
+    Err("Panel placement failed")
+}
+
+#[test]
+fn panel_uses_physical_display_pixels() {
+    let tv = RECT {
+        left: 0,
+        top: 0,
+        right: 3840,
+        bottom: 2160,
+    };
+    assert_eq!(panel_bounds(tv, false), (76, 54, 1188, 2052));
+    assert_eq!(panel_bounds(tv, true), (2576, 54, 1188, 2052));
+    assert_eq!(
+        panel_bounds(
+            RECT {
+                left: -1920,
+                top: 0,
+                right: 0,
+                bottom: 1080
+            },
+            false
+        ),
+        (-1882, 27, 594, 1026)
+    );
+}
+#[test]
+#[ignore = "Moves an invisible test window between connected monitors"]
+fn hidden_panel_mixed_dpi() {
+    use windows_sys::Win32::UI::HiDpi::*;
+    unsafe {
+        let old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        assert!(!old.is_null());
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            100,
+            100,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        );
+        assert!(!h.is_null());
+        unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, data: isize) -> i32 {
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as _,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(m, &mut info) != 0 {
+                (*(data as *mut Vec<RECT>)).push(info.rcMonitor);
+            }
+            1
+        }
+        let mut screens = Vec::<RECT>::new();
+        EnumDisplayMonitors(
+            null_mut(),
+            std::ptr::null(),
+            Some(collect),
+            &mut screens as *mut _ as isize,
+        );
+        for r in screens.iter().chain(screens.iter().rev()) {
+            place_panel(h, *r, false).unwrap();
+            eprintln!("width={} dpi={}", r.right - r.left, GetDpiForWindow(h));
+            assert_eq!(IsWindowVisible(h), 0);
+        }
+        DestroyWindow(h);
+        SetThreadDpiAwarenessContext(old);
+        assert!(screens.len() >= 2);
+    }
+}
+
 fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     if focus::closing() {
         return;
@@ -174,27 +290,17 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
             return;
         }
         let r = mi.rcMonitor;
-        let height = r.bottom - r.top;
-        let width = r.right - r.left;
-        let pw = (height * 55 / 100).min(width * 96 / 100);
-        let x = if flag("--right") {
-            r.right - pw - width / 50
-        } else {
-            r.left + width / 50
-        };
         log(&format!(
             "monitor={},{} {}x{}",
-            r.left, r.top, width, height
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top
         ));
-        SetWindowPos(
-            h,
-            HWND_TOPMOST,
-            x,
-            r.top + height / 40,
-            pw,
-            height * 95 / 100,
-            SWP_NOACTIVATE,
-        );
+        if let Err(e) = place_panel(h, r, flag("--right")) {
+            log(e);
+            return;
+        }
     }
     *OPEN.lock().unwrap() = Some(start);
     budget(w, false);

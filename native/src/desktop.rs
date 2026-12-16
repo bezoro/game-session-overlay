@@ -327,25 +327,17 @@ pub async fn act(
 }
 #[tauri::command]
 pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
-    let screen = window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or("Monitor unavailable")?;
-    let bounds = screen.size();
-    let origin = screen.position();
-    let width = window.outer_size().map_err(|e| e.to_string())?.width as i32;
-    let margin = bounds.width as i32 / 50;
-    let x = if right {
-        origin.x + bounds.width as i32 - width - margin
-    } else {
-        origin.x + margin
+    let h = handle(&window);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as _,
+        ..Default::default()
     };
-    window
-        .set_position(tauri::PhysicalPosition::new(
-            x,
-            origin.y + bounds.height as i32 / 40,
-        ))
-        .map_err(|e| e.to_string())
+    unsafe {
+        if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return Err("Monitor unavailable".into());
+        }
+    }
+    place_panel(h, info.rcMonitor, right).map_err(String::from)
 }
 
 #[tauri::command]
