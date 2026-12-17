@@ -37,7 +37,9 @@ Required for the native release. A standard overlay may be unable to control an 
 
 ### Navigation sounds
 
-Keep a controller-accessible toggle and sound preview. Remember the choice across restarts. Start with four cues.
+In System → Preferences → Navigation sounds, provide an All sounds master switch and an independent switch for each cue below. Make every switch and preview accessible by controller. Turning off All sounds silences all overlay cues and previews without changing individual choices, game audio or Windows volume. Restore the chosen combination when re-enabled. Persist both levels across restarts.
+
+- [ ] **Settings check.** Disable only Slider and confirm the other three cues still play. Turn off All sounds, restart and verify silence. Turn it back on and verify Slider remains off. Repeat for each individual cue.
 
 - [ ] **Open.** Play once when the panel becomes visible. Skip hidden startup, refreshes and tab changes.
 - [ ] **Close.** Play once when the panel hides, consistently across Guide, B, Esc and outside clicks. Do not play on Back within a submenu or a cancelled dismissal.
