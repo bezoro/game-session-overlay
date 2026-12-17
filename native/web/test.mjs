@@ -407,6 +407,9 @@ try {
         ["steamwebhelper.exe", "Steam", "Steam"],
         ["STEAM.EXE", "Big Picture", "Steam Big Picture"],
         ["steam.exe", "", "Steam"],
+        ["Playnite.FullscreenApp.exe", "", "Playnite Fullscreen"],
+        ["PLAYNITE.DESKTOPAPP.EXE", "Playnite", "Playnite"],
+        ["Playnite.BrowserProcess.exe", "Playnite", "Playnite.BrowserProcess"],
         ["Editor.exe", "Steam Big Picture Mode", "Editor"],
     ]) {
         await titlePage.evaluate(([process, title]) => {

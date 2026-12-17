@@ -341,6 +341,8 @@
     }
     function appName(t: Target) {
         const base = t.process.replace(/\.exe$/i, "");
+        if (/^playnite\.fullscreenapp$/i.test(base)) return "Playnite Fullscreen";
+        if (/^playnite\.desktopapp$/i.test(base)) return "Playnite";
         if (/^steam(?:webhelper)?$/i.test(base))
             return /^(?:steam\s+)?big picture(?: mode)?$/i.test(t.title.trim())
                 ? "Steam Big Picture"
