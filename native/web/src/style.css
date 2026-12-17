@@ -367,9 +367,15 @@ main {
     flex: 1;
 }
 .strip > button:not(:first-child) {
-    border-left: var(--line);
-    border-radius: 0;
+    position: relative;
     padding: 0.62em;
+}
+.strip > button:not(:first-child)::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: -0.175em;
+    border-left: var(--line);
 }
 .launch {
     min-height: 3.64em;

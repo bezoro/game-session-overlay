@@ -33,6 +33,11 @@ try {
             if (tab !== "System")
                 assert(overflow[1] < 2, tab + " overflow " + overflow);
             if (tab === "Session") {
+                const radius = await p.locator(".pair.separated button").first()
+                    .evaluate(el => getComputedStyle(el).borderRadius);
+                const audioRadii = await p.locator(".strip > button:not(:first-child)")
+                    .evaluateAll(buttons => buttons.map(el => getComputedStyle(el).borderRadius));
+                assert.deepEqual(audioRadii, [radius, radius]);
                 const [above, below] = await p.locator(".hints").evaluate((row) => {
                     const button = row.lastElementChild.getBoundingClientRect();
                     return [
