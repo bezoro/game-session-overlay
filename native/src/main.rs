@@ -7,6 +7,7 @@ mod display;
 mod focus;
 mod instance;
 mod integration;
+mod outside;
 mod shortcuts;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
@@ -310,6 +311,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
         return;
     }
     let _ = w.set_focus();
+    outside::visible(true);
     let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let _ = w.eval(format!("window.nativeShow({generation},{from_pad})"));
 }
@@ -330,6 +332,7 @@ fn finish_hide(window: WebviewWindow, park_cursor: bool) {
         if valid {
             SetForegroundWindow(t);
         }
+        outside::visible(false);
         let _ = window.hide();
         if IsWindowVisible(h) == 0 {
             // All close paths update the WebView only after Windows hides the panel.
@@ -423,14 +426,18 @@ fn shortcuts(w: WebviewWindow) {
         if RegisterHotKey(null_mut(), 1, mods, VK_F10 as _) == 0 {
             log("Shortcut unavailable");
             let _ = w.eval("alert('Ctrl+Alt+F10 unavailable · Alt+F4 to exit')");
-            return;
+        } else {
+            log("Toggle hotkey registered");
         }
-        log("Toggle hotkey registered");
         if RegisterHotKey(null_mut(), 2, mods, VK_F11 as _) == 0 {
             log("Exit hotkey unavailable");
         }
         let mut msg = MSG::default();
+        let mut outside = outside::Listener::start(handle(&w));
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if outside.process(&msg, &w) {
+                continue;
+            }
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
                     toggle(&w, Destination::Foreground, None)
@@ -930,6 +937,9 @@ fn main() {
     }
     tauri::Builder::default()
         .on_window_event(|_, event| {
+            if matches!(event, tauri::WindowEvent::Focused(_)) {
+                outside::update();
+            }
             if matches!(
                 event,
                 tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed
@@ -951,6 +961,7 @@ fn main() {
             frame,
             conceal,
             quit,
+            outside::dismiss_on_click,
             integration::startup,
             desktop::session,
             desktop::act,

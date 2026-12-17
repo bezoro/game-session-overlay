@@ -81,3 +81,7 @@ System → Controller shortcuts stores the activation button and face button lay
 Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location. The WPF scheduled task is managed separately.
 
 On a monitor change, the host verifies physical bounds before showing the panel and again when applying the profile side. Diagnostics report the detected screen and actual panel rectangle.
+
+### Outside clicks
+
+System → Preferences → Dismiss on outside click defaults to On. While the panel has focus, a primary click starting outside is consumed through release. Dragging a slider outside still works. Pending confirmation, keyboard text and profile name edits stay open. With dismissal disabled, clicks pass through. While the visible panel is in the background it temporarily registers Esc, subject to Windows shortcut availability. Hiding the panel releases Esc.

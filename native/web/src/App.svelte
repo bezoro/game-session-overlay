@@ -521,7 +521,27 @@
         document.documentElement.classList.toggle("padCursor", hide);
         if (native) invoke("controller_cursor", { hide }).catch(notify);
     });
+    let openingToken = 0;
+    let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
+    async function toggleDismiss() {
+        const enabled = !dismissOutside;
+        try {
+            if (native) await invoke("dismiss_on_click", {enabled});
+            localStorage.setItem("dismissOutside", String(enabled));
+            dismissOutside = enabled;
+        } catch (error) { notify(error); }
+    }
+    function nativeOutside(token: number, escape = false) {
+        if (hidden || token !== openingToken || (!escape && !dismissOutside)) return;
+        if (popup.open || (page === "Edit profile" && profileName !== profile.name)
+            || (page === "Keyboard" && main.querySelector("output:not(.empty)"))) {
+            if (escape) notify("Finish editing or cancel before closing");
+            return;
+        }
+        hide();
+    }
     async function show(token = 0, fromPad = false) {
+        openingToken = token;
         pad = fromPad;
         pointer = false;
         windowFocused = document.hasFocus();
@@ -1193,6 +1213,7 @@
         Object.assign(window, {
             nativeShow: show,
             nativeHidden: markHidden,
+            nativeOutside,
             nativeKey: controller,
             nativePadChanged: refresh,
             nativePressure,
@@ -1200,9 +1221,10 @@
                 pad = false;
             },
         });
-        if (native)
+        if (native) {
+            invoke("dismiss_on_click", {enabled: dismissOutside}).catch(notify);
             invoke("ready", { placement: placementValue(), settings: { key: activation, deadzone, holdMs } }).catch(notify);
-        else show();
+        } else show();
         const interval = setInterval(() => {
             time();
             if (native && document.hasFocus() && !writing.size && !popup.open)
@@ -1813,6 +1835,9 @@
                         }}
                     >
                         Panel side<small>{profile.side}</small>
+                    </button>
+                    <button class="row" aria-pressed={dismissOutside} onclick={toggleDismiss}>
+                        Dismiss on outside click<small>{dismissOutside ? "On" : "Off"}</small>
                     </button>
                     <h3>Windows</h3>
                     <button class="row" aria-pressed={startWithWindows ?? undefined}
