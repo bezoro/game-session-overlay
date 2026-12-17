@@ -341,6 +341,10 @@
     }
     function appName(t: Target) {
         const base = t.process.replace(/\.exe$/i, "");
+        if (/^steam(?:webhelper)?$/i.test(base))
+            return /^(?:steam\s+)?big picture(?: mode)?$/i.test(t.title.trim())
+                ? "Steam Big Picture"
+                : "Steam";
         if (!t.gameLibrary && !(t.id === session.foreground && session.steam)) return base;
         const title = t.title.trim().replace(/(?:\.steam| - steam)\s*$/i, "");
         if (title && title.toLowerCase() !== base.toLowerCase()) return title;

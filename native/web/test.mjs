@@ -347,10 +347,11 @@ try {
                     windows: [{
                         id: window.gameId, title: "Monster Hunter Wilds",
                         process: "MonsterHunterWilds.exe", pid: 1,
-                        elevated: false, gameLibrary: true,
+                        elevated: false, gameLibrary: !window.client,
+                        ...window.client,
                     }],
                     foreground: window.gameId, opening: window.gameId,
-                    steam: true, controller: "Full", demo: false, elevated: false,
+                    steam: !window.client, controller: "Full", demo: false, elevated: false,
                 };
                 if (cmd === "mixer") return {
                     channels: [{pid:1, id:"1", percent:70, active:true}],
@@ -401,6 +402,20 @@ try {
     }
     assert.deepEqual(await titlePage.locator(".song .row svg").evaluateAll(icons =>
         icons.map(icon => getComputedStyle(icon).fill)), ["none", "none"]);
+    for (const [process, caption, expected] of [
+        ["steamwebhelper.exe", "Steam Big Picture Mode", "Steam Big Picture"],
+        ["steamwebhelper.exe", "Steam", "Steam"],
+        ["STEAM.EXE", "Big Picture", "Steam Big Picture"],
+        ["steam.exe", "", "Steam"],
+        ["Editor.exe", "Steam Big Picture Mode", "Editor"],
+    ]) {
+        await titlePage.evaluate(([process, title]) => {
+            window.gameId = "client";
+            window.client = { process, title };
+            return window.nativeShow(5, true);
+        }, [process, caption]);
+        assert.equal((await title.textContent()).trim(), expected);
+    }
     await titlePage.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },
