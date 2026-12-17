@@ -34,6 +34,7 @@
         Minus,
         Maximize,
         Info,
+        Copy,
         X,
         Music,
         Power,
@@ -1203,7 +1204,20 @@
         }
         run(key);
     }
+    let buildVersion = $state(native ? "" : "Browser demo");
+    async function copyBuildInfo() {
+        try {
+            await navigator.clipboard.writeText(`Game Session Overlay\n${buildVersion}`);
+            notify("Build info copied");
+        } catch {
+            notify("Could not copy build info");
+        }
+    }
+
     onMount(() => {
+        if (native) void invoke<string>("build_version").then(version => {
+            buildVersion = version === "0.0.0" ? "Unversioned build" : `v${version}`;
+        }).catch(() => { buildVersion = "Version unavailable"; });
         const time = () =>
             (clock = new Date().toLocaleTimeString(undefined, {
                 hour: "numeric",
@@ -1808,6 +1822,13 @@
                     <button class="row" aria-pressed={swapXY} onclick={() => toggleButtons("XY")}>
                         Swap X and Y<small>{swapXY ? "Y options" : "X options"}</small>
                     </button>
+                {:else if page === "About"}
+                    <h2>About</h2>
+                    <h3>Game Session Overlay</h3>
+                    <p>{buildVersion || "Checking version…"}</p>
+                    <button class="row" disabled={!buildVersion} onclick={copyBuildInfo}>
+                        <Copy />Copy build info
+                    </button>
                 {:else if page === "Preferences"}
                     <h2>{page}</h2>
                     <button
@@ -2130,6 +2151,9 @@
                     {@render setting("Appearance")}{@render setting(
                         "Preferences",
                     )}
+                    <button class="row" onclick={() => go("About")}>
+                        <Info />About<ChevronRight />
+                    </button>
                     <button class="row" onclick={() => refresh()}>
                         <RefreshCw />Refresh devices
                     </button>

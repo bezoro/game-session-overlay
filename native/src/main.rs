@@ -913,6 +913,11 @@ mod tests {
         }
     }
 }
+#[tauri::command]
+fn build_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 fn main() {
     START.set(Instant::now()).unwrap();
     match instance::Activation::claim(flag("--startup") || flag("--verify") || flag("--demo")) {
@@ -936,6 +941,13 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .setup(|app| {
+            log(&format!(
+                "Game Session Overlay {}",
+                app.package_info().version
+            ));
+            Ok(())
+        })
         .on_window_event(|_, event| {
             if matches!(event, tauri::WindowEvent::Focused(_)) {
                 outside::update();
@@ -962,6 +974,7 @@ fn main() {
             conceal,
             quit,
             outside::dismiss_on_click,
+            build_version,
             integration::startup,
             desktop::session,
             desktop::act,

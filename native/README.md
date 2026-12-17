@@ -1,5 +1,7 @@
 # Game Session Overlay for Windows
 
+Use PowerShell 7 and the repository SDK for versioned development builds. After building the web assets, run `./build-dev.ps1` for each commit. System → About and Windows product metadata use the same GitVersion core and short commit. Plain Cargo builds without a version stamp show an unversioned build.
+
 See the [WPF parity checklist](PARITY.md) for current coverage, known differences and TV acceptance tests.
 
 This work-in-progress host runs alongside the WPF project. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
@@ -12,7 +14,9 @@ npm run build
 node test.mjs
 Set-Location ..
 cargo test --locked
-cargo run --locked -- --demo
+dotnet tool restore
+./build-dev.ps1
+./target/debug/game-session-overlay.exe --demo
 ```
 
 The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing directory to capture the three tabs with test data.
