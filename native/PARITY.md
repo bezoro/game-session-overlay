@@ -6,7 +6,15 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Next milestones
 
-The numbered tables track the original WPF comparison. The items below capture subsequent decisions for the native preview through `6ce042f`. Keep new work separate from checks on features that already ship in the preview.
+Use the WPF comparison below to identify gaps. Full feature parity is not a release gate. Preserve installed preferences and published contracts until migration and rollback have been verified.
+
+1. **Reliability.** Prioritize input, focus, display recovery, audio and session-only administrator restart.
+2. **Session tools.** Finish the per-game gallery, manual HDR and essential automation.
+3. **Personalization.** Ship shared themes, navigation sounds, manual profiles and Session section ordering.
+4. **Distribution.** Measure performance and verify installation, updates, migration and rollback.
+5. **Later, based on use.** Revisit gallery zoom, pan, advanced filters and multi-select, automated HDR per profile, [automatic game-to-profile binding](../src/ApolloOverlay/Session/SessionProfiles.cs) and broader CLI/MCP parity.
+
+Exclude the setup wizard, navigation vibration, custom panel images, separate gradient and shadow editors and per-element sizing from the native roadmap.
 
 ### Next live session
 
@@ -24,12 +32,12 @@ Plan for System → Appearance. Every operation, including naming, file selectio
 
 - [ ] **Shared theme settings.** Use one set of named colors, dimensions and effects across tabs, dialogs, notifications and control states. Preserve the current appearance and each profile’s saved accent when introducing themes. Check that microphone and output buttons share the standard button radius.
 - [ ] **Basic and Advanced.** Basic offers presets, accent color and density. Advanced exposes individual settings. Preview edits live on the actual panel. Keep changes in a draft until applied. Support cancellation, resetting a single property and restoring the full default theme.
-- [ ] **Palette.** Allow editing all interface colors, including panel backgrounds and opacity, primary and secondary text, icons, dividers, borders, selection, focus, hover, disabled states, slider tracks and fills, indicators, notifications, success, warning and error. Include gradients and selection glow.
+- [ ] **Palette.** Allow editing all interface colors, including panel backgrounds and opacity, primary and secondary text, icons, dividers, borders, selection, focus, hover, disabled states, slider tracks and fills, indicators, notifications, success, warning and error. Derive gradients and selection glow from the shared palette.
 - [ ] **Controller color picker.** Use the left stick for saturation and value, LB/RB for hue, LT/RT for opacity and the D-pad for precise steps. Show the original and preview swatches, recent colors and favorite palettes. Support hexadecimal entry with the on-screen keyboard. A accepts the color into the draft and B cancels. Keep tab navigation and audio adjustments inactive while the picker owns those inputs.
-- [ ] **Shape and effects.** Adjust panel, card and button corner radii, border thickness, blur, shadows, spacing, density, text size and icon size. Keep focus visible and controls reachable at the extremes.
+- [ ] **Shape and effects.** Share one corner radius across the panel, cards and buttons. Offer opacity, blur, interface scale and compact, standard or spacious density. Check focus visibility and reachability at both extremes.
 - [ ] **Theme library.** Create, duplicate, rename, delete, import and export themes. Assign a theme per profile. Validate imported settings before applying them and handle deletion of an assigned theme with a visible fallback.
 - [ ] **Recovery and accessibility.** Warn about poor contrast. Provide a controller shortcut that opens a readable recovery screen independent of the custom theme, even after restart. Allow restoring defaults without losing profiles. Respect forced colors and reduced motion.
-- [ ] **Later layout controls.** Reorder and hide Session sections, adjust card height, choose compact or spacious layouts and select a custom panel background. Keep access to settings and recovery available.
+- [ ] **Layout.** Reorder Session sections with the controller. Keep settings and recovery reachable.
 - [ ] **TV acceptance run.** Using only a controller, customize and save a theme, cancel a second edit, restart, switch profiles and round-trip a theme through export and import. Verify focus and text at 1080p and 4K. Recover from matching foreground and background colors and reject an invalid import without changing the active theme.
 
 ### Windows HDR per display
@@ -39,7 +47,7 @@ Planned for System → Display. Start with read-only discovery and test the phys
 - [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
 - [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
 - [ ] **Verify recovery.** Test both directions locally and over an Apollo stream with a second monitor attached. Compare the Windows setting, the image on the client and the unaffected monitor separately. Verify controller navigation after the change. Test disconnect and reconnect during confirmation. Provide timed rollback for an unconfirmed change on the same verified display before exposing the toggle in Quick access.
-- [ ] **Optional shortcuts and profiles.** Show the target and current state on a Quick access shortcut. Later allow Keep current (default), Always on and Always off per profile. Apply only to a verified profile display and preserve existing profiles without changing HDR.
+- [ ] **Quick access.** Offer an optional manual HDR toggle with the display name and current state. Switching profiles must leave HDR unchanged.
 
 ### Screenshot gallery by game
 
@@ -47,10 +55,10 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 
 - [ ] **Save by game.** At capture time associate the selected display with the game actually shown there. Use a stable game identity and a safe, readable folder such as `Pictures/Game Session Overlay/Monster Hunter Wilds/`. Keep title changes from splitting a library and distinguish games with identical names. Use `Desktop/` for unattributed captures. A launcher or a game on another monitor must not claim a desktop capture.
 - [ ] **Open in context.** Keep Capture this display easy to reach in Session → Screenshot. Show recent thumbnails and a count for the current game. Default to that game only, with an explicit All screenshots option. Without a game, default to All screenshots. Keep an empty game gallery empty and offer a way to switch views.
-- [ ] **Browse from the couch.** Provide a controller-friendly grid, full-screen viewer, LB/RB navigation within the selection, zoom, pan and game/date filters. Back restores the previous filter, focus and scroll position. Load older pages beyond the current 96-image window.
-- [ ] **Manage safely.** Support single and multiple selection. Confirm the count and scope before moving files to the Windows Recycle Bin. Recheck each capture’s identity and location. Skip missing, replaced or unrelated files. Report partial failures and never fall back to permanent deletion. Preserve existing flat captures in All screenshots without guessing a game or moving originals. Keep WPF history separate.
+- [ ] **Browse from the couch.** Provide a thumbnail grid and full-screen viewer. LB/RB moves within the current gallery. Back restores focus and scroll position. Load older pages beyond the current 96-image window.
+- [ ] **Manage safely.** Confirm a single capture before moving it to the Windows Recycle Bin. Recheck its identity and location. Skip missing, replaced or unrelated files. Report failures without permanent deletion. Keep existing flat captures in All screenshots without moving them or guessing a game. Keep WPF history separate.
 - [ ] **Protect capture quality and responsiveness.** Preserve original resolution including 4K. Keep the overlay out of the image. Generate thumbnails off the input path and load only what the view needs. Test rapid captures, unavailable storage, corrupt images and a large library.
-- [ ] **Acceptance run.** Capture in Monster Hunter Wilds, Path of Exile 2 and on the desktop. Restart, verify each game’s folder and filtered count, then find all three and a legacy PNG in All screenshots. With only a controller, inspect a full-resolution image, cancel deletion, recycle a selection and verify unrelated files remain intact.
+- [ ] **Acceptance run.** Capture in Monster Hunter Wilds, Path of Exile 2 and on the desktop. Restart, verify each game’s folder and filtered count, then find all three and a legacy PNG in All screenshots. With only a controller, inspect a full-resolution image, cancel deletion, recycle one capture and verify unrelated files remain intact.
 
 ### Before replacing the installed overlay
 
@@ -80,7 +88,7 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 | [ ] Identify apps visually | Partial | The [card and list](web/src/App.svelte) distinguish Steam Big Picture and Playnite Fullscreen from their desktop clients. Verify the bundled launcher artwork, friendly game titles and independent elevation shields. Verify real app icons, long titles, missing artwork and unknown store. Store branding beyond WPF is an enhancement. |
 | [ ] Open Steam Overlay | Present | [Steam](src/steam.rs) checks the renderer and reads the configured binding. Test a changed binding, disabled overlay and unsupported game. Record actual visibility separately from successful key delivery. |
 | [ ] Manage windows | Partial | [Actions](src/desktop.rs) include minimize, maximize, restore, pin, bring, details and confirmed close. Maximize and Restore now hand off focus. Verify observed results, timeout, cancellation, protected windows and stale targets. A sent request alone cannot confirm success. |
-| [ ] Handle privilege differences | Partial | Details distinguish app and overlay elevation. Restore consent-based elevated close, session-only administrator restart and safe return to standard mode. Test consent refusal without losing the running instance. |
+| [ ] Restart as administrator | Partial | Required for the native release. Keep separate game and overlay elevation indicators. Offer an explicit session-only restart with Windows consent and a return to standard mode. Preserve the current instance on refusal or startup failure. Verify one Guide listener, unchanged startup privileges and controller handoff with Zenless Zone Zero and Arknights: Endfield. Test consent-based elevated close separately. |
 | [ ] Return to recent apps | Partial | Verify [Recent](../src/ApolloOverlay/Session/RecentWindows.cs), Previous window and clearing selection. Only successful switches should populate the five-entry history. |
 | [ ] Customize quick access | Partial | Verify per-profile ordering and visibility for Steam Big Picture, Playnite, Task View and Game Bar. Restore custom Playnite paths. Test without a running game and after restart. |
 | [ ] Control media | Partial | [Playback](src/media.rs) binds transport to the observed session. Verify source selection and command availability. Switch between two tabs from one browser before pressing Pause and verify neither stale nor unavailable commands affect the new source. |
@@ -91,14 +99,14 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
-| [ ] Edit profiles | Partial | [Web storage](web/src/profiles.ts) holds active profile, side, scale, placement and accent. New profiles copy the current one with a generated name. Verify the header picker, edit shortcut, per-profile delete confirmation, last-profile protection and saved audio output and volume. Restore [game binding](../src/ApolloOverlay/Session/SessionProfiles.cs) and undo that preserves subsequent edits. |
+| [ ] Edit profiles | Partial | [Web storage](web/src/profiles.ts) holds active profile, side, scale, placement and accent. New profiles copy the current one with a generated name. Verify the header picker, edit shortcut, per-profile delete confirmation, last-profile protection and saved audio output and volume. Keep switching manual. Verify undo preserves subsequent edits. |
 | [ ] Migrate preferences | Missing | Import a copy of [settings](../src/ApolloOverlay/Settings/UserSettings.cs) and profiles with version validation, backup and recovery. Test corrupt input, explicit Guide opt-out and returning to WPF with the original files intact. |
-| [ ] Configure first use | Missing | Restore optional setup, skip, reopen, draft retention, explicit save and discard. Verify a skipped setup changes no input or feedback preference. |
+| [ ] First launch | New | Start with usable defaults and expose preferences directly in System. Preserve migrated activation and sound choices. |
 | [ ] Support accessible appearance | Partial | [Styles](web/src/style.css) include forced colors and reduced motion. Check focus visibility, labels, text overflow, both sides and all four scales from the TV. Restore light mode and saved motion preferences. See the [controller-first theme editor](#controller-first-theme-editor). |
 | [ ] Report controller state | Partial | [Polling](src/main.rs) tracks the active slot. [Battery](src/desktop.rs) reports categories or unavailable. Test two pads, reconnect, wired, Bluetooth and a forwarded virtual pad. Verify active-slot tracking, low-battery warnings and recovery. Show unknown when the stream exposes no physical battery data. |
-| [ ] Provide feedback | Missing | Restore independent opt-in sounds, vibration and test feedback from [WPF](../src/ApolloOverlay/Feedback/). Test disabled defaults, disconnect and cancellation. |
+| [ ] Navigation sounds | Missing | Keep optional [navigation sounds](../src/ApolloOverlay/Feedback/) with a controller-accessible toggle and preview. Verify navigation, confirm and back cues, saved mute and behavior during rapid input and audio device changes. |
 | [ ] Start and recover | Partial | [Host](src/main.rs) supports hidden startup and hotkeys. The native host routes repeat launches through a session-local event. Tray controls and per-user Startup shortcut management are available. Automatic repair after relocating the portable executable remains pending. Verify second launch, opt-out, startup recovery and exit without duplicate Guide listeners. |
-| [ ] Expose automation | Missing | Match the [CLI](../docs/cli.md), [MCP](../docs/mcp.md) and [protocol](../src/ApolloOverlay/Automation/AutomationProtocol.cs) through one backend. Exercise discovery, status, audio, settings, media, history, updates, cancellation, logs and restricted bridge access from both clients while hidden and on each route. |
+| [ ] Essential automation | Missing | Prioritize show, hide, status, profile selection, core session actions, diagnostics and test automation. Share one [contract](../src/ApolloOverlay/Automation/AutomationProtocol.cs) across [CLI](../docs/cli.md) and [MCP](../docs/mcp.md). Verify both clients, access controls, cancellation and results while hidden and across routes. Document compatibility gaps before retiring WPF. |
 | [ ] Diagnose failures | Partial | Preview diagnostics write a local session log. Compare [production diagnostics](../docs/diagnostics.md), bounded command traces, privacy and failure reporting. Verify recovery with a locked or unwritable log directory. |
 | [ ] Install, update and roll back | Missing | The [Windows workflow](../.github/workflows/windows-checks.yml) validates WPF. Add locked Rust and frontend checks, propagate the existing development build identity, and verify WebView2 prerequisites, installer and [update lifecycle](../docs/updates.md). Verify clean install, upgrade, channel selection, cancellation, failed update, rollback, restart and uninstall on an isolated installation. |
 
@@ -111,7 +119,7 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 - The reader now tracks Guide independently for four slots and follows fresh activity for controller ownership and battery reporting. Test two physical controllers, a remote virtual controller and disconnect during navigation.
 - App shortcuts now address the observed audio instances of a process across active playback endpoints. The grouped slider shows the highest level and reports mute when all members are muted. Advanced mixer retains individual session controls. Test app output routing and session replacement with real devices.
 
-- Edit profile now supports names, saved output and master level with explicit confirmation. Quick access supports four actions per profile. Profile undo, game binding and custom Playnite paths still need coverage.
+- Edit profile now supports names, saved output and master level with explicit confirmation. Quick access supports four actions per profile. Profile undo and custom Playnite paths still need coverage.
 
 - Guide display now supports an ordered list per profile, including monitor interface paths and named launchers. Verify display identity after a real stream disconnect and reconnect.
 
