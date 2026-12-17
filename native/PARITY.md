@@ -44,7 +44,8 @@ In System → Preferences → Navigation sounds, provide an All sounds master sw
 - [ ] **Open.** Play once when the panel becomes visible. Skip hidden startup, refreshes and tab changes.
 - [ ] **Close.** Play once when the panel hides, consistently across Guide, B, Esc and outside clicks. Do not play on Back within a submenu or a cancelled dismissal.
 - [ ] **Selection.** Play a short cue when selection moves to another control. Avoid duplicate cues on initial focus, layout refresh or repeated movement against a boundary.
-- [ ] **Slider.** Try a distinct, subtle tick only when the value changes through user input. Limit repetition during mouse drags and accelerated trigger holds. Keep single steps audible, stay silent at the limits and ignore background synchronization.
+- [ ] **Slider.** Play one very short, soft, distinct tick for every point traversed by user input, including accelerated trigger holds and mouse drags. Preserve every step even when one pointer event crosses several values. Use a gentle attack and quick decay to keep rapid runs pleasant. Do not throttle or merge ticks. Stay silent at unchanged limits and during background synchronization.
+- [ ] **Slider check.** Moving from 70 to 75 must produce five ticks, and returning to 73 must produce two more. Verify single steps, fast sweeps and reversals without clipping, lingering sound after release or input lag.
 
 Test rapid navigation, mute, output changes and device loss. Feedback must never delay input or focus handoff.
 
