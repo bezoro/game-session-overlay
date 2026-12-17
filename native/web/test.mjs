@@ -313,6 +313,8 @@ try {
             async invoke(cmd, args) {
                 if (cmd === "ready") return window.nativeShow();
                 if (cmd === "conceal") return window.nativeHidden();
+                if (cmd === "session" && !window.gameId)
+                    return { generation: 4, windows: [], demo: false, elevated: false };
                 if (cmd === "artwork" && args.banner) {
                     window.artReads++;
                     return "/landscape.png?game=" + args.id;
@@ -360,6 +362,22 @@ try {
     await titlePage.evaluate(() => {window.gameId = "2"; return window.nativeShow(3, true);});
     assert.match(await art(), /game=2/);
     assert.equal(await titlePage.evaluate(() => window.artReads), 2);
+    await titlePage.evaluate(() => { window.gameId = null; return window.nativeShow(4); });
+    await titlePage.getByText("Volume mixer", {exact:true}).waitFor({timeout:2500});
+    for (const height of [684, 964, 1026, 1368, 2052]) {
+        await titlePage.setViewportSize({width:Math.round(height * 55 / 95),height});
+        const offset = await titlePage.locator(".strip").evaluate(row => {
+            const divider = el => el.getBoundingClientRect().top + parseFloat(getComputedStyle(el, "::before").top);
+            const midpoint = (divider(row) + divider(row.nextElementSibling)) / 2;
+            return Math.max(...Array.from(row.children, child => {
+                const rect = child.getBoundingClientRect();
+                return Math.abs(rect.y + rect.height / 2 - midpoint);
+            }));
+        });
+        assert(offset < 1, "Mixer center offset " + offset);
+    }
+    assert.deepEqual(await titlePage.locator(".song .row svg").evaluateAll(icons =>
+        icons.map(icon => getComputedStyle(icon).fill)), ["none", "none"]);
     await titlePage.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },

@@ -261,7 +261,23 @@ main {
     min-height: 100%;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+}
+.home > .separated {
+    flex-grow: 1;
+    align-items: center;
+}
+.home > .pair.separated > button {
+    min-height: inherit;
+}
+.home > .separated::before {
+    top: 0;
+}
+.home > :not(.separated) + .separated {
+    margin-top: 0.4em;
+}
+.home > .song:has(> .row) {
+    height: auto;
+    min-height: 3.6em;
 }
 .art {
     background:
@@ -386,7 +402,7 @@ main {
 .song .pair button {
     padding: 0.3em;
 }
-.song svg {
+.song .pair svg {
     fill: currentColor;
     width: 1.08em;
 }

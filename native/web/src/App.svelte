@@ -1919,7 +1919,7 @@
                             </div>
                         {/if}
                     {/each}
-                    <div class="song" class:separated={media !== null}>
+                    <div class="song separated">
                         {#if media}<button
                                 class="cover"
                                 class:album={session.demo}
