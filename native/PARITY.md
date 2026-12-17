@@ -10,11 +10,22 @@ The numbered tables track the original WPF comparison. The items below capture s
 
 ### Next live session
 
+During an Apollo stream the user confirmed Task View worked. After selecting Game Bar the game stopped receiving controller input until B was pressed. No Game Bar was visible in the stream. Verify locally and compare the host display with the stream during the same activation before attributing the behavior to capture.
+
 - [ ] **Input and handoff.** With a slow or unavailable media provider, navigate immediately after opening. From Quick access, open Game Bar and confirm it targets the game. Change focus or close the game during handoff and check that no shortcut reaches another app. Test the configured Steam Overlay binding separately. Browser tests cover pending reads and dispatch, not the recipient of Win+G.
 - [ ] **TV and desktop.** Start a fresh stream with mixed DPI and check the very first opening at 4K. Disconnect and reconnect the virtual display. Keep the TV first in the profile priority list and move a misplaced game to it. Repeat without Apollo. A correct panel size does not establish the game’s render resolution.
 - [ ] **Repeat opening.** Compare B and Guide from Session. Hold and release A/B over Steam Big Picture and Playnite. Check that no command leaks through, no tab slide plays on reopen and the same game keeps its cached cover. Switch games and verify that the previous cover disappears.
 - [ ] **Pointer and keyboard.** Verify that small pointer movements preserve keyboard selection, clicks clear it, and controller use hides the pointer. Test cursor parking with Path of Exile 2 and recovery on mouse use. Check outside-click dismissal on and off, drag beyond the panel, pending edits and Esc with another app focused. Confirm Esc returns to that app after dismissal.
 - [ ] **TV readability.** Check long game names, store badges, focus rings and divider spacing from couch distance. Verify matching corners on the microphone and output buttons. Test parent labels and Back in nested settings. Switch between controller and keyboard/mouse prompts without shifting the layout.
+
+### Windows HDR per display
+
+Planned for System → Display. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
+
+- [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
+- [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
+- [ ] **Verify recovery.** Test both directions locally and over an Apollo stream with a second monitor attached. Compare the Windows setting, the image on the client and the unaffected monitor separately. Verify controller navigation after the change. Test disconnect and reconnect during confirmation. Provide timed rollback for an unconfirmed change on the same verified display before exposing the toggle in Quick access.
+- [ ] **Optional shortcuts and profiles.** Show the target and current state on a Quick access shortcut. Later allow Keep current (default), Always on and Always off per profile. Apply only to a verified profile display and preserve existing profiles without changing HDR.
 
 ### Screenshot gallery by game
 
