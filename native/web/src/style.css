@@ -272,7 +272,10 @@ main {
 .home > .separated::before {
     top: 0;
 }
-.home > :not(.separated) + .separated {
+.home > .hero {
+    margin-bottom: 0.4em;
+}
+.home > .hints + .separated {
     margin-top: 0.4em;
 }
 .home > .song:has(> .row) {

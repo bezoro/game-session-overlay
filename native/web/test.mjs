@@ -32,6 +32,16 @@ try {
             assert.equal(overflow[0], 0);
             if (tab !== "System")
                 assert(overflow[1] < 2, tab + " overflow " + overflow);
+            if (tab === "Session") {
+                const [above, below] = await p.locator(".hints").evaluate((row) => {
+                    const button = row.lastElementChild.getBoundingClientRect();
+                    return [
+                        button.top - row.previousElementSibling.getBoundingClientRect().bottom,
+                        row.nextElementSibling.getBoundingClientRect().top - button.bottom,
+                    ];
+                });
+                assert(above > 0 && Math.abs(above - below) < 1, `Shortcut gaps at ${height}px: ${above}, ${below}`);
+            }
             if (height === 964 && process.env.GSO_SCREENSHOTS) {
                 await p.mouse.move(0, 0);
                 await p.screenshot({
