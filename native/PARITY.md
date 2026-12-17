@@ -35,6 +35,17 @@ Required for the native release. A standard overlay may be unable to control an 
 - [ ] **Offer to return.** Track the game instance across focus changes and minimization. When it exits, check for other elevated games in the session. After the last one exits, offer Return to standard mode or Stay elevated. If the panel is hidden, queue the prompt for the next opening without stealing focus. Allow manual return at any time. Leave future startup and saved privileges unchanged.
 - [ ] **Verify on Windows.** Test Zenless Zone Zero and Arknights: Endfield. Check the actual result of a confirmed close and, where available, Steam Overlay visibility. Cover declined consent, failed restart, a game exiting during the prompt, two elevated games and a successful return to a standard process.
 
+### Navigation sounds
+
+Keep a controller-accessible toggle and sound preview. Remember the choice across restarts. Start with four cues.
+
+- [ ] **Open.** Play once when the panel becomes visible. Skip hidden startup, refreshes and tab changes.
+- [ ] **Close.** Play once when the panel hides, consistently across Guide, B, Esc and outside clicks. Do not play on Back within a submenu or a cancelled dismissal.
+- [ ] **Selection.** Play a short cue when selection moves to another control. Avoid duplicate cues on initial focus, layout refresh or repeated movement against a boundary.
+- [ ] **Slider.** Try a distinct, subtle tick only when the value changes through user input. Limit repetition during mouse drags and accelerated trigger holds. Keep single steps audible, stay silent at the limits and ignore background synchronization.
+
+Test rapid navigation, mute, output changes and device loss. Feedback must never delay input or focus handoff.
+
 ### Controller-first theme editor
 
 Plan for System → Appearance. Every operation, including naming, file selection and recovery, must work from the couch without a mouse or physical keyboard.
@@ -113,7 +124,7 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 | [ ] First launch | New | Start with usable defaults and expose preferences directly in System. Preserve migrated activation and sound choices. |
 | [ ] Support accessible appearance | Partial | [Styles](web/src/style.css) include forced colors and reduced motion. Check focus visibility, labels, text overflow, both sides and all four scales from the TV. Restore light mode and saved motion preferences. See the [controller-first theme editor](#controller-first-theme-editor). |
 | [ ] Report controller state | Partial | [Polling](src/main.rs) tracks the active slot. [Battery](src/desktop.rs) reports categories or unavailable. Test two pads, reconnect, wired, Bluetooth and a forwarded virtual pad. Verify active-slot tracking, low-battery warnings and recovery. Show unknown when the stream exposes no physical battery data. |
-| [ ] Navigation sounds | Missing | Keep optional [navigation sounds](../src/ApolloOverlay/Feedback/) with a controller-accessible toggle and preview. Verify navigation, confirm and back cues, saved mute and behavior during rapid input and audio device changes. |
+| [ ] Navigation sounds | Missing | Keep optional [sound feedback](../src/ApolloOverlay/Feedback/). Verify the [four initial cues](#navigation-sounds) with controller, keyboard and mouse. |
 | [ ] Start and recover | Partial | [Host](src/main.rs) supports hidden startup and hotkeys. The native host routes repeat launches through a session-local event. Tray controls and per-user Startup shortcut management are available. Automatic repair after relocating the portable executable remains pending. Verify second launch, opt-out, startup recovery and exit without duplicate Guide listeners. |
 | [ ] Essential automation | Missing | Prioritize show, hide, status, profile selection, core session actions, diagnostics and test automation. Share one [contract](../src/ApolloOverlay/Automation/AutomationProtocol.cs) across [CLI](../docs/cli.md) and [MCP](../docs/mcp.md). Verify both clients, access controls, cancellation and results while hidden and across routes. Document compatibility gaps before retiring WPF. |
 | [ ] Diagnose failures | Partial | Preview diagnostics write a local session log. Compare [production diagnostics](../docs/diagnostics.md), bounded command traces, privacy and failure reporting. Verify recovery with a locked or unwritable log directory. |
