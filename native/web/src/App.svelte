@@ -95,14 +95,16 @@
         ),
         target = $derived(session.windows.find((x) => x.id === selected));
     // Keep only the current game's artwork through B, Escape and Guide hides.
-    const bannerId = $derived(session.demo ? undefined : game?.id);
-    let banner = $state<string>();
+    const launcher = $derived(game && launcherFor(game));
+    const bannerId = $derived(session.demo || launcher ? undefined : game?.id);
+    let gameArt = $state<string>();
+    const banner = $derived(launcher ? `url(/${launcher}.webp)` : gameArt);
     $effect(() => {
         const id = bannerId;
         let active = true;
-        banner = undefined;
+        gameArt = undefined;
         if (id) invoke<string | null>("artwork", {id, banner:true}).then(src => {
-            if (active && src) banner = "url(" + src + ")";
+            if (active && src) gameArt = "url(" + src + ")";
         }).catch(() => {});
         return () => { active = false; };
     });
@@ -339,11 +341,16 @@
                 : undefined)
         );
     }
+    function launcherFor(t: Target) {
+        if (/^playnite\.(?:fullscreen|desktop)app\.exe$/i.test(t.process)) return "playnite";
+        if (/^steam(?:webhelper)?\.exe$/i.test(t.process)) return "steam";
+    }
     function appName(t: Target) {
         const base = t.process.replace(/\.exe$/i, "");
-        if (/^playnite\.fullscreenapp$/i.test(base)) return "Playnite Fullscreen";
-        if (/^playnite\.desktopapp$/i.test(base)) return "Playnite";
-        if (/^steam(?:webhelper)?$/i.test(base))
+        const client = launcherFor(t);
+        if (client === "playnite")
+            return /fullscreen/i.test(base) ? "Playnite Fullscreen" : "Playnite";
+        if (client === "steam")
             return /^(?:steam\s+)?big picture(?: mode)?$/i.test(t.title.trim())
                 ? "Steam Big Picture"
                 : "Steam";
@@ -1884,10 +1891,10 @@
                             class="hero art" style:--game-art={banner}
                             onclick={() => act(t, "focus")}
                         >
-                            {#if session.demo || session.steam}<span
+                            {#if launcher || session.demo || session.steam}<span
                                     class="store"
                                 >
-                                    <Brand name="steam" />
+                                    <Brand name={launcher ?? "steam"} />
                                 </span>{/if}
                             <strong use:fitTitle title={appName(t)}>
                                 {appName(t)}

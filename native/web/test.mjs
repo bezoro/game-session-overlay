@@ -418,6 +418,15 @@ try {
             return window.nativeShow(5, true);
         }, [process, caption]);
         assert.equal((await title.textContent()).trim(), expected);
+        const client = expected.split(" ")[0].toLowerCase();
+        if (client === "steam" || client === "playnite") {
+            assert.match(await art(), new RegExp(client + "[.]webp"));
+            await titlePage.evaluate(async name => {
+                const image = new Image();
+                image.src = "/" + name + ".webp";
+                await image.decode();
+            }, client);
+        }
     }
     await titlePage.close();
     const audio = await browser.newPage({
