@@ -572,13 +572,23 @@ try {
     steam.setDefaultTimeout(2400);
     steam.on("pageerror", (e) => errors.push(e.message));
     await steam.addInitScript(() => {
+        localStorage.setItem("profiles.v1", JSON.stringify({
+            active: "Test",
+            profiles: [{ name: "Test", side: "Left", scale: 100, accent: "#ffc038", quick: ["Game Bar"] }],
+        }));
         window.isTauri = true;
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
                 if (cmd === "ready") return window.nativeShow(11);
+                if (cmd === "frame") window.frameToken = args.token;
+                if (cmd === "session" && window.noTarget)
+                    return { generation: 14, windows: [], foreground: null, demo: false };
+                if (cmd === "launch") throw new Error("Game Bar requires a target");
+                if (window.stalled && (cmd === "playback" || cmd === "mixer"))
+                    return new Promise(resolve => { window.stalled[cmd] = resolve; });
                 if (cmd === "session")
                     return {
-                        generation: 11,
+                        generation: window.stalled ? 13 : 11,
                         controller: "Battery unavailable",
                         foreground: "game",
                         demo: false,
@@ -638,6 +648,34 @@ try {
     assert.equal(await steam.evaluate(() => window.sent), null);
     assert.equal(await steam.locator(".store").count(), 0);
 
+    await steam.evaluate(() => {
+        window.stalled = {};
+        void window.nativeShow(13);
+    });
+    await steam.waitForFunction(() =>
+        window.stalled.mixer && window.stalled.playback && window.frameToken === 13,
+        null, { timeout: 2500 });
+    await steam.getByRole("button", { name: "Game Bar" }).click({ timeout: 2000 });
+    assert.deepEqual(await steam.evaluate(() => window.sent), {
+        id: "game", op: "gamebar", token: 13,
+    });
+    await steam.evaluate(() => {
+        window.stalled.mixer({ channels: [], microphone: null });
+        window.stalled.playback(null);
+        window.stalled = null;
+    });
+    await steam.evaluate(() => {
+        window.noTarget = true;
+        window.sent = null;
+        return window.nativeShow(14);
+    });
+    await steam.getByRole("button", { name: "Game Bar" }).click();
+    await steam.getByText("Choose a window before opening Game Bar").waitFor({ timeout: 1500 });
+    assert.equal(await steam.evaluate(() => window.sent), null);
+    await steam.evaluate(() => {
+        window.noTarget = false;
+        return window.nativeShow(15);
+    });
     await steam.setViewportSize({ width: 558, height: 964 });
     await steam.emulateMedia({ reducedMotion: "reduce" });
     await steam.getByRole("button", { name: "System", exact: true }).click();

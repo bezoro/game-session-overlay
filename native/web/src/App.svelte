@@ -466,6 +466,7 @@
             if (started === epoch) await readDevices();
         }
     }
+    let mixerRead = -1, mediaRead = -1;
     async function refresh() {
         if (loading || hidden || session.demo) return;
         loading = true;
@@ -494,39 +495,36 @@
                 popup.close();
                 notify("Window no longer available");
             }
-            await Promise.all([
-                page === "Audio output" ||
-                page === "Advanced mixer" ||
-                page === "Edit profile"
-                    ? readDevices()
-                    : undefined,
-                desktop
-                    .mixer()
-                    .then((data) => {
-                        if (
-                            e === epoch &&
-                            revision === audioRevision &&
-                            !writing.size
-                        )
-                            mixer = data;
-                    })
-                    .catch(() => {}),
-                desktop
-                    .media(now.generation, undefined, selectedSource)
-                    .then((data) => {
-                        if (acceptPlayback()) media = data;
-                    })
-                    .catch(() => {
-                        if (acceptPlayback()) {
-                            media = null;
-                            selectedSource = null;
-                        }
-                    }),
-            ]);
-        } catch (e) {
-            notify(e);
+            // Only window discovery gates opening. Bound each optional read
+            // independently so a stalled provider cannot block navigation.
+            if (page === "Audio output" || page === "Advanced mixer" || page === "Edit profile")
+                void readDevices();
+            if (mixerRead !== e) {
+                mixerRead = e;
+                void desktop.mixer().then(data => {
+                    if (e === epoch && revision === audioRevision && !writing.size)
+                        mixer = data;
+                }).catch(() => {}).finally(() => {
+                    if (mixerRead === e) mixerRead = -1;
+                });
+            }
+            if (mediaRead !== e) {
+                mediaRead = e;
+                void desktop.media(now.generation, undefined, selectedSource).then(data => {
+                    if (acceptPlayback()) media = data;
+                }).catch(() => {
+                    if (acceptPlayback()) {
+                        media = null;
+                        selectedSource = null;
+                    }
+                }).finally(() => {
+                    if (mediaRead === e) mediaRead = -1;
+                });
+            }
+        } catch (error) {
+            if (e === epoch) notify(error);
         } finally {
-            loading = false;
+            if (e === epoch) loading = false;
         }
     }
     let windowFocused = $state(document.hasFocus());
@@ -712,7 +710,7 @@
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
-                if (["focus", "park", "steam", "maximize", "restore"].includes(op))
+                if (["focus", "park", "steam", "gamebar", "maximize", "restore"].includes(op))
                     return;
                 notify(
                     op === "bring"
@@ -890,6 +888,11 @@
     function launch(action: string) {
         if (session.demo) {
             notify(action + " · Demo");
+            return;
+        }
+        if (action === "Game Bar") {
+            if (game) void act(game, "gamebar");
+            else notify("Choose a window before opening Game Bar");
             return;
         }
         const started = epoch;

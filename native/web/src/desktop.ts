@@ -51,6 +51,7 @@ export interface Media {
 export type Transport = "play" | "pause" | "next" | "previous";
 export type Operation =
     | "steam"
+    | "gamebar"
     | "bring"
     | "focus"
     | "park"

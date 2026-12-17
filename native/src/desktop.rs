@@ -209,6 +209,7 @@ pub enum Operation {
     Park,
     Bring,
     Steam,
+    GameBar,
     Minimize,
     Maximize,
     Restore,
@@ -224,13 +225,14 @@ pub async fn act(
     token: u32,
 ) -> Result<(), String> {
     let park = matches!(op, Operation::Park);
-    let shortcut = matches!(op, Operation::Steam);
+    let shortcut = matches!(op, Operation::Steam | Operation::GameBar);
     // SW_MAXIMIZE and SW_RESTORE also activate the destination.
     let focus = matches!(
         op,
         Operation::Focus
             | Operation::Park
             | Operation::Steam
+            | Operation::GameBar
             | Operation::Maximize
             | Operation::Restore
     );
@@ -245,16 +247,20 @@ pub async fn act(
             .find(|w| w.id == id)
             .ok_or("Window no longer available.")?;
         if shortcut
-            && (targets::card_target(&windows, *PREV.lock().unwrap()).map(|c| c.identity)
+            && targets::card_target(&windows, *PREV.lock().unwrap()).map(|c| c.identity)
                 != Some(t.identity)
-                || !steam::loaded(t.identity))
         {
-            return Err("Steam overlay is not available for this window.".into());
+            return Err("Session target changed.".into());
         }
-        let binding = if shortcut {
-            Some(steam::shortcut()?)
-        } else {
-            None
+        let binding = match op {
+            Operation::GameBar => Some(shortcuts::SessionShortcut::GameBar),
+            Operation::Steam => {
+                if !steam::loaded(t.identity) {
+                    return Err("Steam overlay is not available for this window.".into());
+                }
+                Some(shortcuts::SessionShortcut::Steam(steam::shortcut()?))
+            }
+            _ => None,
         };
         let h = t.identity.handle() as *mut _;
         if !t.identity.current() || !owns_dispatch(token, owner) {
@@ -292,7 +298,12 @@ pub async fn act(
                     let state = match op {
                         Operation::Minimize => SW_SHOWMINNOACTIVE,
                         Operation::Maximize => SW_MAXIMIZE,
-                        Operation::Focus | Operation::Park | Operation::Steam if !t.minimized => {
+                        Operation::Focus
+                        | Operation::Park
+                        | Operation::Steam
+                        | Operation::GameBar
+                            if !t.minimized =>
+                        {
                             SW_SHOWNA
                         }
                         _ => SW_RESTORE,
@@ -313,7 +324,7 @@ pub async fn act(
                 if permitted(token) && target.current() {
                     *PREV.lock().unwrap() = Some(target);
                     if let Some(binding) = binding {
-                        focus::dismiss_with_steam(window, target, binding);
+                        focus::dismiss_with_shortcut(window, target, binding);
                     } else if park {
                         focus::dismiss_and_park(window);
                     } else {
@@ -373,15 +384,14 @@ pub fn capture_display(window: WebviewWindow, token: u32) -> Result<(), String> 
 pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result<(), String> {
     let yield_to_launcher = matches!(
         action.as_str(),
-        "Playnite" | "Steam" | "Sound settings" | "Task View" | "Game Bar"
+        "Playnite" | "Steam" | "Sound settings" | "Task View"
     );
     let owner = handle(&window) as usize;
     worker(move || {
         focus::before_switch(token, owner)?;
         let uri = match action.as_str() {
-            "Task View" | "Game Bar" => {
-                let key = if action == "Task View" { VK_TAB } else { VK_G };
-                return shortcuts::send(&[VK_LWIN, key], || owns_dispatch(token, owner));
+            "Task View" => {
+                return shortcuts::send(&[VK_LWIN, VK_TAB], || owns_dispatch(token, owner));
             }
             "Steam" => "steam://open/bigpicture",
             "Playnite" => {

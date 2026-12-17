@@ -1,5 +1,34 @@
 //! Dispatch only known application actions. Always release successfully sent keys.
 use super::*;
+pub(super) enum SessionShortcut {
+    Steam(steam::Shortcut),
+    GameBar,
+}
+
+impl SessionShortcut {
+    // Run on a worker after release and hide. Never retry a toggle.
+    pub(super) fn deliver(self, id: Identity, token: u32) -> Result<(), String> {
+        let active = || {
+            desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
+                && id.current()
+                && unsafe { GetForegroundWindow() as usize == id.handle() }
+        };
+        for _ in 0..30 {
+            if active() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !active() {
+            return Err("Session window did not receive focus.".into());
+        }
+        match self {
+            Self::Steam(binding) => steam::request(id, binding, active),
+            Self::GameBar => send(&[VK_LWIN, VK_G], active),
+        }
+    }
+}
+
 fn key(vk: u16, flags: u32) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,

@@ -41,18 +41,7 @@ pub fn loaded(id: Identity) -> bool {
 
 // Only the explicit Steam action sends the verified Steam shortcut. Do not
 // retry it: a second toggle could close the Steam overlay.
-pub fn request(id: Identity, token: u32, binding: Shortcut) -> Result<(), String> {
-    let active = || {
-        desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
-            && id.current()
-            && unsafe { GetForegroundWindow() as usize == id.handle() }
-    };
-    for _ in 0..30 {
-        if active() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+pub fn request(id: Identity, binding: Shortcut, active: impl Fn() -> bool) -> Result<(), String> {
     if !active() || !loaded(id) {
         return Err("Steam game did not receive focus.".into());
     }

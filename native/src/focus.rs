@@ -282,8 +282,12 @@ pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
 pub fn dismiss(window: WebviewWindow) {
     dismiss_to(window, AfterHide::Return)
 }
-pub fn dismiss_with_steam(window: WebviewWindow, id: Identity, binding: steam::Shortcut) {
-    dismiss_to(window, AfterHide::Steam(id, binding))
+pub fn dismiss_with_shortcut(
+    window: WebviewWindow,
+    id: Identity,
+    binding: shortcuts::SessionShortcut,
+) {
+    dismiss_to(window, AfterHide::Shortcut(id, binding))
 }
 pub fn exit_after_release(window: WebviewWindow) {
     dismiss_to(window, AfterHide::Exit)
@@ -301,7 +305,7 @@ enum AfterHide {
     Park,
     Type(shortcuts::Composition),
     Return,
-    Steam(Identity, steam::Shortcut),
+    Shortcut(Identity, shortcuts::SessionShortcut),
     Exit,
     Capture(captures::Request),
 }
@@ -331,10 +335,10 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
                     if released {
                         std::thread::spawn(move || text.deliver(token));
                     }
-                } else if let AfterHide::Steam(id, binding) = action {
+                } else if let AfterHide::Shortcut(id, binding) = action {
                     if released {
                         std::thread::spawn(move || {
-                            if let Err(e) = steam::request(id, token, binding) {
+                            if let Err(e) = binding.deliver(id, token) {
                                 log(&e)
                             }
                         });
@@ -369,7 +373,7 @@ fn foreground_alone_cannot_enable_navigation() {
 }
 
 #[test]
-fn steam_handoff_requires_continuous_release() {
+fn shortcut_handoff_requires_continuous_release() {
     let mut release = Release::default();
     for ms in [0, 16, 120, 500] {
         assert!(!release.sample(Duration::from_millis(ms), false));
