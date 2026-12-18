@@ -433,6 +433,28 @@ try {
             }, client);
         }
     }
+    for (const motion of ["no-preference", "reduce"]) {
+        await titlePage.emulateMedia({ reducedMotion: motion });
+        await titlePage.evaluate(() => window.nativeHidden());
+        const panel = titlePage.locator("article");
+        assert.equal(await panel.evaluate(el => getComputedStyle(el).opacity), "0");
+        await titlePage.evaluate(() => window.nativeShow(6, true));
+        const paused = await panel.evaluate(el => {
+            const animation = el.getAnimations().find(a => a.animationName === "panel-open");
+            if (animation) {
+                animation.pause();
+                animation.currentTime = 80;
+            }
+            const style = getComputedStyle(el);
+            const result = [Number(style.opacity), style.transform];
+            animation?.finish();
+            return result;
+        });
+        assert.equal(paused[1], "none");
+        if (motion === "reduce") assert.equal(paused[0], 1);
+        else assert(paused[0] > 0 && paused[0] < 1);
+        assert.equal(await panel.evaluate(el => getComputedStyle(el).opacity), "1");
+    }
     await titlePage.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },

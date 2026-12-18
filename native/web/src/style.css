@@ -606,6 +606,16 @@ dialog::backdrop {
     background: #000b;
     backdrop-filter: blur(4px);
 }
+article[data-hidden="true"] {
+    opacity: 0;
+}
+article[data-hidden="false"] {
+    animation: panel-open 160ms ease-out;
+}
+@keyframes panel-open {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
 @keyframes slide {
     from {
         opacity: 0.15;

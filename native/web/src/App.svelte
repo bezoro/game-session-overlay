@@ -74,7 +74,7 @@
         picker = $state(false),
         message = $state(""),
         clock = $state(""),
-        hidden = $state(false);
+        hidden = $state(native);
     let session = $state<Session>({
         generation: 0,
         demo: false,
