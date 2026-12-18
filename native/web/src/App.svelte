@@ -560,6 +560,9 @@
         slideTab = false;
         hidden = false;
         const opening = ++epoch;
+        // Detached writes must not block this opening's mixer snapshots.
+        pending.clear();
+        writing.clear();
         loading = false;
         picker = false;
         popup?.close();
@@ -742,23 +745,21 @@
         } else Object.assign(c, change);
         if (session.demo) return;
         const token = session.generation;
+        const started = epoch;
+        const current = () => started === epoch && token === session.generation && !hidden;
         audioRevision++;
-        const key = JSON.stringify([token, master, c.id, "percent" in change]);
+        const key = JSON.stringify([started, token, master, c.id, "percent" in change]);
         pending.set(key, change);
         if (writing.has(key)) return;
         writing.add(key);
         try {
-            while (
-                pending.has(key) &&
-                token === session.generation &&
-                !hidden
-            ) {
+            while (pending.has(key) && current()) {
                 const next = pending.get(key)!;
                 pending.delete(key);
                 const result = master
                     ? await desktop.master(c.id, next, token)
                     : await desktop.set(ids, next, token);
-                if (!pending.has(key))
+                if (current() && !pending.has(key))
                     Object.assign(
                         c,
                         "percent" in next
@@ -767,7 +768,7 @@
                     );
             }
         } catch (e) {
-            notify(e);
+            if (current()) notify(e);
         } finally {
             pending.delete(key);
             writing.delete(key);

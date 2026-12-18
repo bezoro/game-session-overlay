@@ -10,7 +10,7 @@ Work from the top down. P0 protects control of the session. P1 adds tools for pl
 
 | Order | Priority | Work | Acceptance criterion |
 | --- | --- | --- | --- |
-| 1 | P0 | [Stale audio writes](#audio-after-reopening) | Earlier requests cannot overwrite newer adjustments. |
+| 1 | P0 · Done | [Stale audio writes](#audio-after-reopening) | Earlier requests cannot overwrite newer adjustments. |
 | 2 | P0 | [Live session reliability](#next-live-session) | Focus, input, audio and display recovery pass on desktop and TV. |
 | 3 | P0 | [Session elevation](#session-elevation) | Manage elevated games with consent and return safely to standard mode. |
 | 4 | P1 | [Mouse Mode](#mouse-mode) and keyboard | Complete a launcher dialog without duplicate actions or stuck input. |
@@ -24,7 +24,9 @@ Record blocked hardware checks and continue independent work. Verify accessibili
 
 ### Audio after reopening
 
-- [ ] Reproduce the [audio review finding](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r4969475967). Delay a volume write, hide and reopen the panel, then adjust the same channel before the old request finishes. Repeat with mute and with a failed write. Verify the latest choice persists, stale errors stay hidden and mixer refreshes resume.
+- [x] Reproduce the [audio review finding](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r4969475967). Delay a volume write, hide and reopen the panel, then adjust the same channel before the old request finishes. Repeat with mute and with a failed write. Verify the latest choice persists, stale errors stay hidden and mixer refreshes resume.
+
+[Chrome regression tests](web/test.mjs) against the production frontend with simulated native responses reproduced 35% replacing 81% on the previous build. The fixed build preserved 81%, ignored stale mute and error results, and accepted a fresh mixer snapshot while an old write was still pending.
 
 ### Next live session
 

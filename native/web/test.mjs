@@ -692,6 +692,64 @@ try {
         await steam.locator(".row").filter({ hasText: "XInput" }).textContent(),
         /Battery unavailable/,
     );
+    // Keep the same single channel on screen until the new snapshot arrives.
+    await steam.evaluate(async () => {
+        const api = window.__TAURI_INTERNALS__;
+        const original = api.invoke;
+        window.opening = 20;
+        api.invoke = async (cmd, args) => {
+            if (cmd === "session")
+                return { ...await original(cmd, args), generation: window.opening };
+            if (cmd === "mixer") {
+                if (window.delayRead)
+                    await new Promise(resolve => { window.resumeRead = resolve; });
+                return { channels: [{ id: "tv", pid: 2, percent: 54, muted: false }] };
+            }
+            if (cmd === "change_volume" && window.delayWrite) {
+                window.delayWrite = false;
+                return new Promise((resolve, reject) => {
+                    window.finishWrite = fail => fail ? reject("obsolete write") : resolve(args.change);
+                });
+            }
+            return original(cmd, args);
+        };
+        await window.nativeShow(window.opening);
+    });
+    const reopenLevel = steam.locator('.strip [data-channel="tv"] input');
+    const reopenSpeaker = steam.locator('.strip .speaker');
+    const setReopenedLevel = value => reopenLevel.evaluate((input, n) => {
+        input.value = String(n);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+    for (const scenario of ["volume", "mute", "failure"]) {
+        await steam.evaluate(() => { window.delayWrite = true; });
+        if (scenario === "mute") await reopenSpeaker.click();
+        else await setReopenedLevel(35);
+        await steam.evaluate(async () => {
+            window.nativeHidden();
+            window.delayRead = true;
+            await window.nativeShow(++window.opening);
+        });
+        if (scenario === "mute") await reopenSpeaker.click();
+        else await setReopenedLevel(81);
+        await steam.evaluate(fail => window.finishWrite(fail), scenario === "failure");
+        assert.equal(await reopenLevel.inputValue(), scenario === "mute" ? "54" : "81");
+        assert.equal(await reopenSpeaker.getAttribute("aria-label"), "Mute App volume");
+        assert.equal(await steam.getByText("obsolete write").count(), 0);
+        await steam.evaluate(async () => {
+            window.delayRead = false;
+            window.resumeRead();
+            await window.nativeShow(++window.opening);
+        });
+        assert.equal(await reopenLevel.inputValue(), "54");
+    }
+    // A write that never finishes must not suppress a fresh mixer snapshot.
+    await steam.evaluate(() => { window.delayWrite = true; });
+    await setReopenedLevel(29);
+    await steam.evaluate(() => window.nativeShow(++window.opening));
+    assert.equal(await reopenLevel.inputValue(), "54");
+    await steam.evaluate(() => window.finishWrite(false));
+    assert.equal(await reopenLevel.inputValue(), "54");
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
