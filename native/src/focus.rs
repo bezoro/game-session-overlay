@@ -160,6 +160,34 @@ fn launcher_retry_respects_window_switches_and_deadline() {
     assert!(!can_retry(true, false, Duration::from_secs(6)));
 }
 
+#[derive(PartialEq, Debug)]
+enum LauncherAction {
+    Refocus,
+    Wait,
+    Hide,
+}
+
+fn launcher_action(since_attempt: Option<Duration>) -> LauncherAction {
+    match since_attempt {
+        None => LauncherAction::Refocus,
+        Some(age) if age < Duration::from_millis(250) => LauncherAction::Wait,
+        Some(_) => LauncherAction::Hide,
+    }
+}
+
+#[test]
+fn persistent_launcher_activation_hides_instead_of_fighting_for_focus() {
+    assert_eq!(launcher_action(None), LauncherAction::Refocus);
+    assert_eq!(
+        launcher_action(Some(Duration::from_millis(249))),
+        LauncherAction::Wait
+    );
+    assert_eq!(
+        launcher_action(Some(Duration::from_millis(250))),
+        LauncherAction::Hide
+    );
+}
+
 pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: bool) {
     let h = handle(&window) as usize;
     let previous = *PREV.lock().unwrap();
@@ -181,6 +209,7 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
         };
         let start = Instant::now();
         let mut retry = from_pad;
+        let mut attempted: Option<Instant> = None;
         let mut attempts = 0;
         let mut ready = false;
         let mut repaired = Vec::new();
@@ -195,28 +224,45 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
             } else {
                 0
             };
-            if ready && retry && foreground != 0 && foreground != h {
-                retry = false;
-                log("panel lost foreground during Guide opening");
+            let action = launcher_action(attempted.map(|t| t.elapsed()));
+            if ready && foreground != 0 && foreground != h && action != LauncherAction::Wait {
                 if let Some(target) =
                     observe(foreground).filter(|t| fullscreen_launcher(&t.process, &t.title))
                 {
+                    if action == LauncherAction::Refocus {
+                        attempted = Some(Instant::now());
+                    } else {
+                        retry = false;
+                    }
                     let panel = window.clone();
                     let _ = window.run_on_main_thread(move || {
-                        if desktop::GENERATION.load(Ordering::Acquire) == token
-                            && !closing()
-                            && target.identity.current()
-                            && unsafe { GetForegroundWindow() as usize == foreground }
-                            && can_retry(from_pad, switching_windows(), start.elapsed())
+                        if desktop::GENERATION.load(Ordering::Acquire) != token
+                            || closing()
+                            || !observe(foreground).is_some_and(|t| {
+                                t.identity == target.identity
+                                    && fullscreen_launcher(&t.process, &t.title)
+                            })
+                            || unsafe { GetForegroundWindow() as usize != foreground }
+                            || !can_retry(from_pad, switching_windows(), start.elapsed())
                         {
+                            return;
+                        }
+                        if action == LauncherAction::Refocus {
+                            log("late launcher activation: requesting panel focus");
                             let _ = panel.set_focus();
-                            log(&format!(
-                                "late launcher activation: {} recovered={}",
-                                target.process,
-                                focused(h as HWND)
-                            ));
+                        } else {
+                            // The launcher already has input. Hide without handing off
+                            // to a stale game window or waiting for its buttons.
+                            log("launcher retained foreground: hiding panel");
+                            begin();
+                            desktop::invalidate();
+                            PREV.lock().unwrap().take();
+                            super::finish_hide(panel, false);
                         }
                     });
+                } else {
+                    log("launcher watch ended: other foreground window");
+                    retry = false;
                 }
             }
             let conflict = if native {
