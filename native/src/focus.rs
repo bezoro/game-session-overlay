@@ -131,31 +131,36 @@ fn confirmed(web: bool, native: bool, previous_active: bool) -> bool {
     web && native && !previous_active
 }
 
-pub fn last_input() -> Option<u32> {
-    let mut info = LASTINPUTINFO {
-        cbSize: size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    unsafe { (GetLastInputInfo(&mut info) != 0).then_some(info.dwTime) }
+// Ignore incidental pointer motion and controller activity during game exit.
+fn switching_windows() -> bool {
+    [
+        VK_TAB,
+        VK_LWIN,
+        VK_RWIN,
+        VK_LBUTTON,
+        VK_RBUTTON,
+        VK_MBUTTON,
+        VK_XBUTTON1,
+        VK_XBUTTON2,
+    ]
+    .iter()
+    .any(|key| unsafe { GetAsyncKeyState(*key as i32) < 0 })
 }
 
-// A launcher may activate asynchronously after a game exits. A mouse or
-// keyboard event, including Alt+Tab, permanently cancels this one-shot retry.
-fn can_retry(opened: Option<u32>, now: Option<u32>, age: Duration) -> bool {
-    opened.is_some() && opened == now && age < Duration::from_secs(6)
+fn can_retry(from_pad: bool, switching: bool, age: Duration) -> bool {
+    from_pad && !switching && age < Duration::from_secs(6)
 }
 
 #[test]
-fn launcher_retry_respects_desktop_input_and_deadline() {
+fn launcher_retry_respects_window_switches_and_deadline() {
     let late = Duration::from_secs(3);
-    assert!(can_retry(Some(1), Some(1), late));
-    assert!(!can_retry(Some(1), Some(2), late));
-    assert!(!can_retry(None, None, late));
-    assert!(!can_retry(Some(1), None, late));
-    assert!(!can_retry(Some(1), Some(1), Duration::from_secs(6)));
+    assert!(can_retry(true, false, late));
+    assert!(!can_retry(true, true, late));
+    assert!(!can_retry(false, false, late));
+    assert!(!can_retry(true, false, Duration::from_secs(6)));
 }
 
-pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option<u32>) {
+pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: bool) {
     let h = handle(&window) as usize;
     let previous = *PREV.lock().unwrap();
     std::thread::spawn(move || {
@@ -175,17 +180,24 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option
                 .collect()
         };
         let start = Instant::now();
-        let mut retry = input;
+        let mut retry = from_pad;
         let mut attempts = 0;
         let mut ready = false;
         let mut repaired = Vec::new();
         while current() && attempts < 30 {
             let native = focused(our);
-            if retry.is_some() && !can_retry(retry, last_input(), start.elapsed()) {
-                retry = None;
+            if retry && !can_retry(from_pad, switching_windows(), start.elapsed()) {
+                log("launcher watch ended: window switch or deadline");
+                retry = false;
             }
-            if ready && !native && retry.take().is_some() {
-                let foreground = unsafe { GetForegroundWindow() } as usize;
+            let foreground = if retry && !native {
+                unsafe { GetForegroundWindow() as usize }
+            } else {
+                0
+            };
+            if ready && retry && foreground != 0 && foreground != h {
+                retry = false;
+                log("panel lost foreground during Guide opening");
                 if let Some(target) =
                     observe(foreground).filter(|t| fullscreen_launcher(&t.process, &t.title))
                 {
@@ -195,7 +207,7 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option
                             && !closing()
                             && target.identity.current()
                             && unsafe { GetForegroundWindow() as usize == foreground }
-                            && can_retry(input, last_input(), start.elapsed())
+                            && can_retry(from_pad, switching_windows(), start.elapsed())
                         {
                             let _ = panel.set_focus();
                             log(&format!(
@@ -216,10 +228,10 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option
                 None
             };
             if ready && conflict.is_none() {
-                if launchers.is_empty() && retry.is_none() {
+                if launchers.is_empty() && !retry {
                     return;
                 }
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(if retry { 16 } else { 100 }));
                 continue;
             }
             if ready {
@@ -242,7 +254,7 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option
                 }
                 READY.store(token, Ordering::Release);
                 log("focus confirmed: native, webview and previous window");
-                if launchers.is_empty() && retry.is_none() {
+                if launchers.is_empty() && !retry {
                     return;
                 }
                 ready = true;

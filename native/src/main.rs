@@ -31,7 +31,7 @@ use windows_sys::Win32::{
 static ACTIVATION: OnceLock<instance::Activation> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
 static PREV: Mutex<Option<Identity>> = Mutex::new(None);
-static OPEN: Mutex<Option<(Instant, Option<u32>)>> = Mutex::new(None);
+static OPEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 fn flag(s: &str) -> bool {
     env::args().any(|a| a == s)
 }
@@ -310,7 +310,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
         return;
     }
     let _ = w.set_focus();
-    *OPEN.lock().unwrap() = Some((start, from_pad.then(focus::last_input).flatten()));
+    *OPEN.lock().unwrap() = Some((start, from_pad));
     outside::visible(true);
     let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let _ = w.eval(format!("window.nativeShow({generation},{from_pad})"));
@@ -400,8 +400,8 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
     if token != desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
-    if let Some((t, input)) = OPEN.lock().unwrap().take() {
-        focus::confirm(window.clone(), token, web_focus, input);
+    if let Some((t, from_pad)) = OPEN.lock().unwrap().take() {
+        focus::confirm(window.clone(), token, web_focus, from_pad);
         log(&format!(
             "frame_ms={} focused={} web_focus={}",
             t.elapsed().as_millis(),
