@@ -1,4 +1,4 @@
-# Windows overlay parity checklist
+# Windows overlay roadmap and parity checklist
 
 Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This is the original source audit with subsequent implementation notes below. The [WPF behavior guide](../docs/runtime-behavior.md) and [pilot checklist](../docs/pilot-checklist.md) define the baseline. The [native build instructions](README.md) describe the test host.
 
@@ -6,15 +6,25 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 ## Next milestones
 
-Use the WPF comparison below to identify gaps. Full feature parity is not a release gate. Preserve installed preferences and published contracts until migration and rollback have been verified.
+Work from the top down. P0 protects control of the session. P1 adds tools for playing from the couch. P2 covers personalization. Use the WPF tables as reference checks, not a second queue. Full parity is not required. Preserve existing contracts and settings through migration.
 
-1. **Reliability.** Prioritize input, focus, display recovery, audio and session-only administrator restart.
-2. **Session tools.** Finish the per-game gallery, manual HDR and essential automation.
-3. **Personalization.** Ship shared themes, navigation sounds, manual profiles and Session section ordering.
-4. **Distribution.** Measure performance and verify installation, updates, migration and rollback.
-5. **Later, based on use.** Revisit gallery zoom, pan, advanced filters and multi-select, automated HDR per profile, [automatic game-to-profile binding](../src/ApolloOverlay/Session/SessionProfiles.cs) and broader CLI/MCP parity.
+| Order | Priority | Work | Acceptance criterion |
+| --- | --- | --- | --- |
+| 1 | P0 | [Stale audio writes](#audio-after-reopening) | Earlier requests cannot overwrite newer adjustments. |
+| 2 | P0 | [Live session reliability](#next-live-session) | Focus, input, audio and display recovery pass on desktop and TV. |
+| 3 | P0 | [Session elevation](#session-elevation) | Manage elevated games with consent and return safely to standard mode. |
+| 4 | P1 | [Mouse Mode](#mouse-mode) and keyboard | Complete a launcher dialog without duplicate actions or stuck input. |
+| 5 | P1 | [Screenshot gallery](#screenshot-gallery-by-game) | Capture, browse and recycle by game and across the library. |
+| 6 | P1 | [Manual HDR](#windows-hdr-per-display) | Switch and recover on one supported display without affecting others. |
+| 7 | P2 | [Navigation sounds](#navigation-sounds) | Four cues and independent mute choices work across restarts. |
+| 8 | P2 | [Themes](#controller-first-theme-editor), profiles and layout | Customize, switch and recover a theme by controller alone. |
+| 9 | Release | [Distribution](#before-replacing-the-installed-overlay) | Verify essential CLI/MCP operations, performance, migration, installation and rollback before replacing WPF. |
 
-Exclude the setup wizard, navigation vibration, custom panel images, separate gradient and shadow editors and per-element sizing from the native roadmap.
+Record blocked hardware checks and continue independent work. Verify accessibility and controller navigation at each step.
+
+### Audio after reopening
+
+- [ ] Reproduce the [audio review finding](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r4969475967). Delay a volume write, hide and reopen the panel, then adjust the same channel before the old request finishes. Repeat with mute and with a failed write. Verify the latest choice persists, stale errors stay hidden and mixer refreshes resume.
 
 ### Next live session
 
@@ -34,6 +44,36 @@ Required for the native release. A standard overlay may be unable to control an 
 - [ ] **Restart with consent.** Recheck the target before requesting Windows consent. Keep the existing overlay usable on refusal or failure. Preserve the active profile, display and session target across restart, with only one Guide listener. Confirm the resulting privilege level. Never replay a pending close or shortcut automatically.
 - [ ] **Offer to return.** Track the game instance across focus changes and minimization. When it exits, check for other elevated games in the session. After the last one exits, offer Return to standard mode or Stay elevated. If the panel is hidden, queue the prompt for the next opening without stealing focus. Allow manual return at any time. Leave future startup and saved privileges unchanged.
 - [ ] **Verify on Windows.** Test Zenless Zone Zero and Arknights: Endfield. Check the actual result of a confirmed close and, where available, Steam Overlay visibility. Cover declined consent, failed restart, a game exiting during the prompt, two elevated games and a successful return to a standard process.
+
+### Mouse Mode
+
+Add a temporary pointer mode to Session for launchers, menus and dialogs that require a mouse.
+
+- [ ] **Prove isolation first.** Test Playnite, Steam Big Picture and a game polling XInput directly, locally and via Apollo. Verify that clicks never trigger game actions. Limit availability to verified contexts if focus alone cannot prevent duplicate input.
+- [ ] **Enter and exit.** Wait for button release, hide the panel, reveal the pointer and show a subtle mode indicator. B returns to the application. Guide or the configured shortcut returns to the panel. Consume exit input through release and restore normal cursor behavior.
+- [ ] **Movement.** Left stick moves, D-pad nudges and right stick scrolls on both axes. LT enables precision and RT accelerates. Offer sensitivity, acceleration, deadzone, scroll speed, inversion and optional confinement to the selected display.
+- [ ] **Actions.** A clicks, two presses double-click and holding A while moving drags. X right-clicks. Y opens the controller keyboard and returns to pointer mode on dismissal. Suspend panel and slider bindings in pointer mode.
+- [ ] **Recovery.** Release simulated buttons and remove confinement on exit, disconnect, display loss or shutdown. Test unplugging during a drag, monitor changes, keyboard cancellation and resuming play without a stray click.
+
+### Screenshot gallery by game
+
+Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Pictures/Game Session Overlay`. The [viewer](web/src/Gallery.svelte) previews the latest 96. Older files remain on disk. The following features are planned.
+
+- [ ] **Save by game.** At capture time associate the selected display with the game actually shown there. Use a stable game identity and a safe, readable folder such as `Pictures/Game Session Overlay/Monster Hunter Wilds/`. Keep title changes from splitting a library and distinguish games with identical names. Use `Desktop/` for unattributed captures. A launcher or a game on another monitor must not claim a desktop capture.
+- [ ] **Open in context.** Keep Capture this display easy to reach in Session → Screenshot. Show recent thumbnails and a count for the current game. Default to that game only, with an explicit All screenshots option. Without a game, default to All screenshots. Keep an empty game gallery empty and offer a way to switch views.
+- [ ] **Browse from the couch.** Provide a thumbnail grid and full-screen viewer. LB/RB moves within the current gallery. Back restores focus and scroll position. Load older pages beyond the current 96-image window.
+- [ ] **Manage safely.** Confirm a single capture before moving it to the Windows Recycle Bin. Recheck its identity and location. Skip missing, replaced or unrelated files. Report failures without permanent deletion. Keep existing flat captures in All screenshots without moving them or guessing a game. Keep WPF history separate.
+- [ ] **Protect capture quality and responsiveness.** Preserve original resolution including 4K. Keep the overlay out of the image. Generate thumbnails off the input path and load only what the view needs. Test rapid captures, unavailable storage, corrupt images and a large library.
+- [ ] **Acceptance run.** Capture in Monster Hunter Wilds, Path of Exile 2 and on the desktop. Restart, verify each game’s folder and filtered count, then find all three and a legacy PNG in All screenshots. With only a controller, inspect a full-resolution image, cancel deletion, recycle one capture and verify unrelated files remain intact.
+
+### Windows HDR per display
+
+Planned for System → Display. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
+
+- [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
+- [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
+- [ ] **Verify recovery.** Test both directions locally and over an Apollo stream with a second monitor attached. Compare the Windows setting, the image on the client and the unaffected monitor separately. Verify controller navigation after the change. Test disconnect and reconnect during confirmation. Provide timed rollback for an unconfirmed change on the same verified display before exposing the toggle in Quick access.
+- [ ] **Quick access.** Offer an optional manual HDR toggle with the display name and current state. Switching profiles must leave HDR unchanged.
 
 ### Navigation sounds
 
@@ -63,33 +103,21 @@ Plan for System → Appearance. Every operation, including naming, file selectio
 - [ ] **Layout.** Reorder Session sections with the controller. Keep settings and recovery reachable.
 - [ ] **TV acceptance run.** Using only a controller, customize and save a theme, cancel a second edit, restart, switch profiles and round-trip a theme through export and import. Verify focus and text at 1080p and 4K. Recover from matching foreground and background colors and reject an invalid import without changing the active theme.
 
-### Windows HDR per display
-
-Planned for System → Display. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
-
-- [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
-- [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
-- [ ] **Verify recovery.** Test both directions locally and over an Apollo stream with a second monitor attached. Compare the Windows setting, the image on the client and the unaffected monitor separately. Verify controller navigation after the change. Test disconnect and reconnect during confirmation. Provide timed rollback for an unconfirmed change on the same verified display before exposing the toggle in Quick access.
-- [ ] **Quick access.** Offer an optional manual HDR toggle with the display name and current state. Switching profiles must leave HDR unchanged.
-
-### Screenshot gallery by game
-
-Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Pictures/Game Session Overlay`. The [viewer](web/src/Gallery.svelte) previews the latest 96. Older files remain on disk. The following features are planned.
-
-- [ ] **Save by game.** At capture time associate the selected display with the game actually shown there. Use a stable game identity and a safe, readable folder such as `Pictures/Game Session Overlay/Monster Hunter Wilds/`. Keep title changes from splitting a library and distinguish games with identical names. Use `Desktop/` for unattributed captures. A launcher or a game on another monitor must not claim a desktop capture.
-- [ ] **Open in context.** Keep Capture this display easy to reach in Session → Screenshot. Show recent thumbnails and a count for the current game. Default to that game only, with an explicit All screenshots option. Without a game, default to All screenshots. Keep an empty game gallery empty and offer a way to switch views.
-- [ ] **Browse from the couch.** Provide a thumbnail grid and full-screen viewer. LB/RB moves within the current gallery. Back restores focus and scroll position. Load older pages beyond the current 96-image window.
-- [ ] **Manage safely.** Confirm a single capture before moving it to the Windows Recycle Bin. Recheck its identity and location. Skip missing, replaced or unrelated files. Report failures without permanent deletion. Keep existing flat captures in All screenshots without moving them or guessing a game. Keep WPF history separate.
-- [ ] **Protect capture quality and responsiveness.** Preserve original resolution including 4K. Keep the overlay out of the image. Generate thumbnails off the input path and load only what the view needs. Test rapid captures, unavailable storage, corrupt images and a large library.
-- [ ] **Acceptance run.** Capture in Monster Hunter Wilds, Path of Exile 2 and on the desktop. Restart, verify each game’s folder and filtered count, then find all three and a legacy PNG in All screenshots. With only a controller, inspect a full-resolution image, cancel deletion, recycle one capture and verify unrelated files remain intact.
-
 ### Before replacing the installed overlay
 
 - [ ] **Performance.** Measure the host and WebView2 processes together after feature completion. Record idle CPU and memory while hidden, cold and warm opening latency, and memory after repeated open/close and gallery browsing. Investigate sustained growth or input delays before tuning caches.
 - [ ] **Installation and identity.** Carry Game Session Overlay branding and the GitVersion identity from System → About and Copy build info through packaging, diagnostics and updates. Preserve the Start with Windows choice when moving from the portable shortcut. Test opt-out, upgrade and rollback with the legacy startup task present. Ensure only one Guide listener runs.
 - [ ] **CI storage.** Compare artifact sizes with the earlier roughly 170 MB per run. Keep routine checks lean and retain the diagnostics and installer evidence needed for testing and rollback.
 
-## 1. Keep the TV session controllable
+### Deferred and excluded work
+
+Revisit gallery zoom, pan, advanced filters and multi-select, automated HDR per profile, [automatic game-to-profile binding](../src/ApolloOverlay/Session/SessionProfiles.cs) and broader CLI/MCP parity.
+
+Exclude the setup wizard, navigation vibration, custom panel images, separate gradient and shadow editors and per-element sizing from the native roadmap.
+
+## WPF reference checks
+
+### Keep the TV session controllable
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
@@ -103,7 +131,7 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 | [ ] Switch outputs and adjust master level | Partial | Verify in-panel device selection, independent Windows master mute and volume, readback, unplug recovery and the [Windows Settings fallback](src/desktop.rs). Verify TV → headset → TV with the controller alone. |
 | [ ] Adjust app audio | Partial | [Mixer](src/audio.rs) groups active sessions by PID across outputs. Advanced mixer exposes each session. Test two sessions from one process, inactive audio, different outputs, external changes and PID reuse against [WPF](../src/ApolloOverlay/Audio/ApplicationAudio.cs). Never fall back to master volume. |
 
-## 2. Finish Session and Apps
+### Finish Session and Apps
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
@@ -118,7 +146,7 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 | [ ] Capture screenshots | Partial | See [Screenshot gallery by game](#screenshot-gallery-by-game). WPF capture history remains separate. Verify selected display, no overlay in the image, gallery navigation and image preview. |
 | [ ] Enter text from the couch | Partial | Verify the controller keyboard, Windows OSK fallback and [targeted text entry](../src/ApolloOverlay/Session/SessionTextEntry.cs). Test accents, emoji, focus change and cancellation in an owned editor without implicit Enter. |
 
-## 3. Preserve settings and installed behavior
+### Preserve settings and installed behavior
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
@@ -149,9 +177,9 @@ Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Picture
 - Guide now requires a fresh short press. Slot loss during a pending handoff cancels the explicit switch. The communications capture role is selected and rechecked before mute. Verify the physical split-default and disconnect cases.
 - Audio output now lists active endpoints and switches the game and media roles with separate checks. Windows volume and mute target the console endpoint. Keep the Windows Settings fallback for unsupported audio policy implementations. Check both roles after changing device on a real TV.
 
-## Evidence and next run
+## Historical evidence
 
 - At `76794c2`, 16 Rust tests passed and four environment-dependent tests were skipped. Svelte checks, the frontend build and [Chrome scenarios](web/test.mjs) passed during this iteration. The staged executable registered its toggle hotkey. No controller was reported at that startup.
-- Earlier streaming trials demonstrated Guide, Playnite and Steam Big Picture on one setup. They also exposed button leakage. Repeat the first section on this build before treating the issue as closed.
-- Start with the split microphone defaults and a held or disconnected controller. Then test TV placement with a game deliberately on the other monitor. Record the foreground app before opening, the selected display, the expected recipient of the next input and what actually happened.
+- Earlier streaming trials demonstrated Guide, Playnite and Steam Big Picture on one setup. They also exposed button leakage. Repeat the live session checks on the current build before treating the issue as closed.
+- Include split microphone defaults and a held or disconnected controller. Then test TV placement with a game deliberately on the other monitor. Record the foreground app before opening, the selected display, the expected recipient of the next input and what actually happened.
 - Keep the installed WPF build available until migration and rollback are proven. A source audit cannot establish physical input isolation, device telemetry or display compatibility.

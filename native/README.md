@@ -2,7 +2,7 @@
 
 Use PowerShell 7 and the repository SDK for versioned development builds. After building the web assets, run `./build-dev.ps1` for each commit. System → About and Windows product metadata use the same GitVersion core and short commit. Plain Cargo builds without a version stamp show an unversioned build.
 
-See the [next milestones](PARITY.md#next-milestones), [planned screenshot gallery](PARITY.md#screenshot-gallery-by-game) and [WPF parity checklist](PARITY.md) for current coverage, known differences and TV acceptance tests.
+Follow the [prioritized roadmap](PARITY.md#next-milestones), including [Mouse Mode](PARITY.md#mouse-mode) and the [planned gallery](PARITY.md#screenshot-gallery-by-game). See the [WPF reference checks](PARITY.md#wpf-reference-checks) for coverage and TV tests.
 
 This work-in-progress host runs alongside the WPF project. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
 
