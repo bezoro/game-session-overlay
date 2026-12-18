@@ -131,7 +131,31 @@ fn confirmed(web: bool, native: bool, previous_active: bool) -> bool {
     web && native && !previous_active
 }
 
-pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
+pub fn last_input() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    unsafe { (GetLastInputInfo(&mut info) != 0).then_some(info.dwTime) }
+}
+
+// A launcher may activate asynchronously after a game exits. A mouse or
+// keyboard event, including Alt+Tab, permanently cancels this one-shot retry.
+fn can_retry(opened: Option<u32>, now: Option<u32>, age: Duration) -> bool {
+    opened.is_some() && opened == now && age < Duration::from_secs(6)
+}
+
+#[test]
+fn launcher_retry_respects_desktop_input_and_deadline() {
+    let late = Duration::from_secs(3);
+    assert!(can_retry(Some(1), Some(1), late));
+    assert!(!can_retry(Some(1), Some(2), late));
+    assert!(!can_retry(None, None, late));
+    assert!(!can_retry(Some(1), None, late));
+    assert!(!can_retry(Some(1), Some(1), Duration::from_secs(6)));
+}
+
+pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, input: Option<u32>) {
     let h = handle(&window) as usize;
     let previous = *PREV.lock().unwrap();
     std::thread::spawn(move || {
@@ -150,11 +174,39 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
                 .map(|t| t.identity)
                 .collect()
         };
+        let start = Instant::now();
+        let mut retry = input;
         let mut attempts = 0;
         let mut ready = false;
         let mut repaired = Vec::new();
         while current() && attempts < 30 {
             let native = focused(our);
+            if retry.is_some() && !can_retry(retry, last_input(), start.elapsed()) {
+                retry = None;
+            }
+            if ready && !native && retry.take().is_some() {
+                let foreground = unsafe { GetForegroundWindow() } as usize;
+                if let Some(target) =
+                    observe(foreground).filter(|t| fullscreen_launcher(&t.process, &t.title))
+                {
+                    let panel = window.clone();
+                    let _ = window.run_on_main_thread(move || {
+                        if desktop::GENERATION.load(Ordering::Acquire) == token
+                            && !closing()
+                            && target.identity.current()
+                            && unsafe { GetForegroundWindow() as usize == foreground }
+                            && can_retry(input, last_input(), start.elapsed())
+                        {
+                            let _ = panel.set_focus();
+                            log(&format!(
+                                "late launcher activation: {} recovered={}",
+                                target.process,
+                                focused(h as HWND)
+                            ));
+                        }
+                    });
+                }
+            }
             let conflict = if native {
                 launchers
                     .iter()
@@ -164,7 +216,9 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
                 None
             };
             if ready && conflict.is_none() {
-                // Normal Alt-Tab must not trigger a repair or dismiss the panel.
+                if launchers.is_empty() && retry.is_none() {
+                    return;
+                }
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
@@ -188,7 +242,7 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
                 }
                 READY.store(token, Ordering::Release);
                 log("focus confirmed: native, webview and previous window");
-                if launchers.is_empty() {
+                if launchers.is_empty() && retry.is_none() {
                     return;
                 }
                 ready = true;
