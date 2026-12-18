@@ -180,14 +180,17 @@ pub fn discover() -> Result<Vec<Target>, String> {
 }
 
 pub fn launcher(process: &str) -> bool {
-    matches!(
-        process.to_ascii_lowercase().as_str(),
-        "playnite.fullscreenapp.exe"
-            | "steam.exe"
-            | "steamwebhelper.exe"
-            | "epicgameslauncher.exe"
-            | "galaxyclient.exe"
-    )
+    launcher_group(process).is_some()
+}
+
+pub fn launcher_group(process: &str) -> Option<&'static str> {
+    match process.to_ascii_lowercase().as_str() {
+        "playnite.fullscreenapp.exe" | "playnite.desktopapp.exe" => Some("playnite"),
+        "steam.exe" | "steamwebhelper.exe" => Some("steam"),
+        "epicgameslauncher.exe" => Some("epic"),
+        "galaxyclient.exe" => Some("gog"),
+        _ => None,
+    }
 }
 
 // The session card may represent a game behind its launcher. Keep PREV
@@ -233,6 +236,8 @@ mod tests {
             make(3, "second.exe", true, false),
         ];
         let previous = Some(windows[0].identity);
+        assert_eq!(card_target(&windows, previous).unwrap().pid, 3);
+        windows[0].process = "Playnite.DesktopApp.exe".into();
         assert_eq!(card_target(&windows, previous).unwrap().pid, 3);
         windows[1].minimized = false;
         assert_eq!(

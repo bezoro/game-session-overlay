@@ -1,4 +1,4 @@
-use game_session_overlay::targets::{discover, launcher, Identity};
+use game_session_overlay::targets::{discover, launcher, launcher_group, Identity};
 use windows_sys::Win32::{
     Foundation::{POINT, RECT},
     Graphics::Gdi::*,
@@ -269,16 +269,6 @@ pub fn connected() -> Vec<Display> {
         );
     }
     displays
-}
-
-fn launcher_group(process: &str) -> Option<&'static str> {
-    match process.to_ascii_lowercase().as_str() {
-        "playnite.fullscreenapp.exe" | "playnite.desktopapp.exe" => Some("playnite"),
-        "steam.exe" | "steamwebhelper.exe" => Some("steam"),
-        "epicgameslauncher.exe" => Some("epic"),
-        "galaxyclient.exe" => Some("gog"),
-        _ => None,
-    }
 }
 
 fn resolve(

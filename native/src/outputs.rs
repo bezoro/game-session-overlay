@@ -98,6 +98,35 @@ pub fn snapshot() -> Result<Playback> {
     Ok(state)
 }
 
+#[test]
+#[ignore = "Requires stable active playback devices and a communications microphone"]
+fn live_session_audio_routes() {
+    let playback = snapshot().unwrap();
+    for id in [&playback.defaults.game, &playback.defaults.media] {
+        assert!(playback.devices.iter().any(|device| &device.id == id));
+    }
+    let master = playback.master.expect("Console volume unavailable");
+    assert_eq!(master.id, playback.defaults.game);
+    assert!(master.percent <= 100);
+
+    let mixer = crate::audio::snapshot().unwrap();
+    assert!(mixer.channels.iter().all(|channel| channel.percent <= 100));
+    let microphone = mixer
+        .microphone
+        .expect("Communications microphone unavailable");
+    let _apt = Apartment::enter().unwrap();
+    let devices = devices().unwrap();
+    let capture_id =
+        |role| unsafe { take_string(devices.GetDefaultAudioEndpoint(eCapture, role)?.GetId()?) };
+    assert_eq!(microphone.id, capture_id(eCommunications).unwrap());
+    eprintln!(
+        "Outputs: {}, sessions: {}, separate capture defaults: {}",
+        playback.devices.len(),
+        mixer.channels.len(),
+        microphone.id != capture_id(eMultimedia).unwrap()
+    );
+}
+
 pub fn set_master(id: &str, change: Change, allowed: impl Fn() -> bool) -> Result<Channel> {
     if matches!(change, Change::Percent(101..)) {
         return Err(E_INVALIDARG.into());

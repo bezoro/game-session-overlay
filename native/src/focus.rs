@@ -63,7 +63,16 @@ fn still_active(id: Identity) -> bool {
     queue(h).is_some_and(|q| q.hwndActive == h && !q.hwndFocus.is_null())
 }
 
-// Playnite can retain an active input queue after Windows has already
+fn fullscreen_launcher(process: &str, title: &str) -> bool {
+    process.eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
+        || (game_session_overlay::targets::launcher_group(process) == Some("steam")
+            && matches!(
+                title.trim().to_ascii_lowercase().as_str(),
+                "steam big picture mode" | "steam big picture" | "big picture mode" | "big picture"
+            ))
+}
+
+// A fullscreen launcher can retain an active input queue after Windows has already
 // activated a different process. Only repair this observed split state.
 // Use a fresh thread with its own disposable window, never the WebView queue.
 fn release_launcher(id: Identity, overlay: usize, token: u32) {
@@ -71,11 +80,7 @@ fn release_launcher(id: Identity, overlay: usize, token: u32) {
         let Some(target) = observe(id.handle()) else {
             return;
         };
-        if target.identity != id
-            || !target
-                .process
-                .eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
-        {
+        if target.identity != id || !fullscreen_launcher(&target.process, &target.title) {
             return;
         }
         let thread = GetWindowThreadProcessId(id.handle() as HWND, null_mut());
@@ -133,23 +138,75 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool) {
         let current = || desktop::GENERATION.load(Ordering::Acquire) == token && !closing();
         let our = h as HWND;
 
-        for attempt in 0..30 {
-            if !current() {
-                return;
+        // The launcher consuming pad input need not be the return window.
+        // Discover once per opening. Only inspect its queue while we own focus.
+        let launchers: Vec<_> = if flag("--demo") {
+            Vec::new()
+        } else {
+            game_session_overlay::targets::discover()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|t| !t.minimized && fullscreen_launcher(&t.process, &t.title))
+                .map(|t| t.identity)
+                .collect()
+        };
+        let mut attempts = 0;
+        let mut ready = false;
+        let mut repaired = Vec::new();
+        while current() && attempts < 30 {
+            let native = focused(our);
+            let conflict = if native {
+                launchers
+                    .iter()
+                    .copied()
+                    .find(|id| still_active(*id) && id.current())
+            } else {
+                None
+            };
+            if ready && conflict.is_none() {
+                // Normal Alt-Tab must not trigger a repair or dismiss the panel.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
             }
-            let other = previous.filter(|id| still_active(*id));
-            if confirmed(web_focus, focused(our), other.is_some()) {
-                log("focus confirmed: native, webview and previous window");
-                if current() {
-                    READY.store(token, Ordering::Release);
+            if ready {
+                if READY
+                    .compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+                {
+                    return;
                 }
-                return;
+                log("launcher queue active while panel focused");
+                ready = false;
             }
-            if attempt == 4 && web_focus && focused(our) && !flag("--demo") {
-                if let Some(id) = other {
+            if confirmed(
+                web_focus,
+                native,
+                conflict.is_some() || previous.is_some_and(still_active),
+            ) {
+                if !current() {
+                    return;
+                }
+                READY.store(token, Ordering::Release);
+                log("focus confirmed: native, webview and previous window");
+                if launchers.is_empty() {
+                    return;
+                }
+                ready = true;
+                attempts = 0;
+                continue;
+            }
+            if attempts >= 4 && web_focus {
+                if let Some(id) = conflict.filter(|id| !repaired.contains(id)) {
+                    repaired.push(id);
+                    log(if Some(id) == previous {
+                        "recovering previous launcher queue"
+                    } else {
+                        "recovering background launcher queue"
+                    });
                     release_launcher(id, h, token);
                 }
             }
+            attempts += 1;
             std::thread::sleep(Duration::from_millis(20));
         }
         if current() {
@@ -390,4 +447,16 @@ fn shortcut_handoff_requires_continuous_release() {
 #[test]
 fn a_missing_owner_cannot_authorize_dispatch() {
     assert!(!focused(std::ptr::null_mut()));
+}
+
+#[test]
+fn focus_recovery_only_targets_known_fullscreen_launchers() {
+    assert!(fullscreen_launcher(
+        "SteamWebHelper.exe",
+        "Steam Big Picture Mode"
+    ));
+    assert!(fullscreen_launcher("Playnite.FullscreenApp.exe", ""));
+    assert!(!fullscreen_launcher("steamwebhelper.exe", "Steam"));
+    assert!(!fullscreen_launcher("Game.exe", "Steam Big Picture Mode"));
+    assert!(!fullscreen_launcher("Playnite.DesktopApp.exe", "Playnite"));
 }

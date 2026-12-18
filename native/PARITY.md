@@ -30,6 +30,8 @@ Record blocked hardware checks and continue independent work. Verify accessibili
 
 ### Next live session
 
+On `40ad699` the user confirmed correct Guide sizing and an initial Playnite navigation pass over Apollo, then reported intermittent simultaneous navigation in both Playnite and Steam Big Picture. Reopening sometimes helped. Keep input isolation open pending retest. On the same setup the 4K/144 DPI and 1080p/96 DPI placement check passed. With Monster Hunter Wilds running, the native checks found its Steam renderer, artwork, game card behind Playnite and independent monitor rules. Audio discovery found three outputs and a shared capture default, so split microphone defaults remain unverified.
+
 During an Apollo stream the user confirmed Task View worked. After selecting Game Bar the game stopped receiving controller input until B was pressed. No Game Bar was visible in the stream. Verify locally and compare the host display with the stream during the same activation before attributing the behavior to capture.
 
 - [ ] **Input and handoff.** With a slow or unavailable media provider, navigate immediately after opening. From Quick access, open Game Bar and confirm it targets the game. Change focus or close the game during handoff and check that no shortcut reaches another app. Test the configured Steam Overlay binding separately. Browser tests cover pending reads and dispatch, not the recipient of Win+G.

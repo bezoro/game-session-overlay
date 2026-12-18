@@ -151,13 +151,13 @@ fn matches_install_directory_instead_of_title() {
     assert!(!install_matches(manifest, "Game"));
 }
 #[test]
-#[ignore = "Requires a local Steam installation of Monster Hunter Wilds"]
+#[ignore = "Requires a running Steam copy of Monster Hunter Wilds with a discoverable window"]
 fn live_steam_art() {
     let game = game_session_overlay::targets::discover()
         .unwrap()
         .into_iter()
         .find(|t| t.process.eq_ignore_ascii_case("MonsterHunterWilds.exe"))
-        .unwrap();
+        .expect("Monster Hunter Wilds window is required");
     assert!(steam_banner(Path::new(&game.executable)).is_some());
     assert!(app_icon(&game.executable).is_some());
 }

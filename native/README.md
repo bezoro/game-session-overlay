@@ -34,7 +34,7 @@ In Follow game mode, Guide considers visible full-screen windows and games in co
 
 ### Controller focus
 
-The host starts without requesting focus while hidden. Controller navigation requires foreground ownership, a focused WebView and release of the previous window's keyboard focus. For a split focus state in Playnite Fullscreen, a temporary worker uses its own hidden Win32 window to release stale activation and detaches from the launcher input queue. Failed confirmation dismisses the panel. Guide remains available during acquisition.
+The host starts without requesting focus while hidden. Controller navigation requires foreground ownership, a focused WebView and release of the previous window's keyboard focus. The panel fades in over 160 ms unless reduced motion is enabled. While visible, the host checks Playnite Fullscreen and Steam Big Picture windows discovered at opening, independently of the return target. For a confirmed split focus state, a temporary worker uses its own hidden Win32 window to release stale activation and detaches from the launcher input queue. Recovery is limited to one attempt per launcher window per opening. This cannot prevent an app polling XInput in the background. Failed confirmation dismisses the panel. Guide remains available during acquisition.
 
 Maximize and Restore activate the selected window and dismiss the panel. Display selection does not change the return target for Back.
 
