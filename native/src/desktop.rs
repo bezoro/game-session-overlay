@@ -58,6 +58,7 @@ pub struct Session {
     steam: bool,
     elevated: Option<bool>,
     controller: Option<String>,
+    access: Option<elevation::Offer>,
 }
 // Streaming can present a Bluetooth pad as wired. XInput's level byte
 // is meaningful only for devices reporting a known wireless battery.
@@ -144,7 +145,14 @@ pub async fn session() -> Result<Session, String> {
         let card = targets::card_target(&windows, previous);
         let foreground = card.map(|t| t.id.clone());
         let steam = card.is_some_and(|t| steam::loaded(t.identity));
+        let elevated = targets::own_elevation();
+        let access = if demo {
+            None
+        } else {
+            elevation::offer(generation, elevated, &windows, card)
+        };
         Ok(Session {
+            access,
             generation,
             demo,
             windows,
@@ -152,7 +160,7 @@ pub async fn session() -> Result<Session, String> {
             foreground,
             opening: previous.map(Identity::key),
             recent,
-            elevated: targets::own_elevation(),
+            elevated,
             controller: battery(),
         })
     })

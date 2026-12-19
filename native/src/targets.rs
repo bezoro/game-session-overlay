@@ -25,7 +25,58 @@ pub struct Identity {
     thread: u32,
 }
 
+/// A game may replace every window while retaining its process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessInstance {
+    pid: u32,
+    created: u64,
+}
+
+fn running_since(process: HANDLE) -> Option<u64> {
+    let mut created = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    if unsafe { GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    Some((created.dwHighDateTime as u64) << 32 | created.dwLowDateTime as u64)
+}
+
+impl ProcessInstance {
+    pub fn key(self) -> String {
+        format!("{}-{:x}", self.pid, self.created)
+    }
+
+    /// An inaccessible process is not evidence that the game ended.
+    pub fn confirmed_exit(self) -> bool {
+        use windows_sys::Win32::Foundation::{
+            GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
+        };
+        unsafe {
+            let raw = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                self.pid,
+            );
+            if raw.is_null() {
+                return GetLastError() == ERROR_INVALID_PARAMETER;
+            }
+            let process = Owned(raw);
+            WaitForSingleObject(process.0, 0) == WAIT_OBJECT_0
+                || running_since(process.0).is_some_and(|created| self.created != created)
+        }
+    }
+}
+
 impl Identity {
+    pub fn instance(self) -> ProcessInstance {
+        ProcessInstance {
+            pid: self.pid,
+            created: self.created,
+        }
+    }
+
     pub fn key(self) -> String {
         format!(
             "{:x}-{}-{:x}-{}",
@@ -124,13 +175,7 @@ pub fn observe(handle: usize) -> Option<Target> {
             return None;
         }
         let process = Owned(raw);
-        let mut created = FILETIME::default();
-        let mut exit = FILETIME::default();
-        let mut kernel = FILETIME::default();
-        let mut user = FILETIME::default();
-        if GetProcessTimes(process.0, &mut created, &mut exit, &mut kernel, &mut user) == 0 {
-            return None;
-        }
+        let created = running_since(process.0)?;
         let mut path = [0u16; 1024];
         let mut len = path.len() as u32;
         if QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) == 0 {
@@ -141,7 +186,7 @@ pub fn observe(handle: usize) -> Option<Target> {
             hwnd: handle,
             pid,
             thread,
-            created: (created.dwHighDateTime as u64) << 32 | created.dwLowDateTime as u64,
+            created,
         };
         let mut owner = 0;
         if GetWindowThreadProcessId(h, &mut owner) != thread || owner != pid {
@@ -255,6 +300,29 @@ mod tests {
     fn rejects_invalid_windows() {
         assert!(observe(0).is_none());
     }
+    #[test]
+    fn process_lifetime_is_independent_of_windows_and_pid_reuse() {
+        let id = Identity {
+            hwnd: 1,
+            thread: 2,
+            pid: std::process::id(),
+            created: running_since(unsafe { GetCurrentProcess() }).unwrap(),
+        };
+        assert!(!id.instance().confirmed_exit());
+        let replacement = Identity {
+            hwnd: 3,
+            thread: 4,
+            ..id
+        };
+        assert_eq!(replacement.instance(), id.instance());
+        let reused = Identity {
+            created: id.created - 1,
+            ..id
+        };
+        assert_ne!(reused.instance().key(), id.instance().key());
+        assert!(reused.instance().confirmed_exit());
+    }
+
     #[test]
     fn stale_identity_is_not_reused() {
         let t = Identity {
