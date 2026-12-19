@@ -2,12 +2,12 @@
 
 ## Product priorities for planning
 
-The reference experience is a player on a couch who can start a session, switch applications, change audio output and return to the game without reaching for a keyboard. Treat these as design priorities, not a backlog or a change to release policy.
+The reference experience is a player on a couch who can start a session, switch applications, change audio output and return to the game without reaching for a keyboard. A recurring inconvenience on the maintainer's own setup is enough reason to improve this experience. Broader adoption and commercial potential are optional considerations once the workflow is reliable.
 
 - Prefer reliable focus recovery, controller navigation, legible TV layouts and clear fallbacks when Windows cannot report a device state. Keep local desktop use independent of streaming software.
 - Reproduce failures across the relevant session boundary. For example, reconnect a stream, switch from desktop speakers to TV audio, open the launcher, then resume the original game. Record which window received input, which device played audio and whether the original settings survived.
 - When considering a streaming script for inclusion, identify a recurring user problem first. Keep machine-specific paths, display layouts and launcher assumptions in optional configuration. Avoid silently changing host settings.
-- Use repeat use, reproducible reports from different setups and successful recovery without a keyboard to guide investment. Small public compatibility notes and repeatable tests help contributors more than another unverified integration. Keep private machine details out of reports.
+- Check whether the original session now works without a keyboard. Seek reports from other setups before generalizing compatibility claims. Small public compatibility notes and repeatable tests help contributors more than another unverified integration. Keep private machine details out of reports.
 
 ## Language
 
