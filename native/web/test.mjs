@@ -601,6 +601,10 @@ try {
         window.isTauri = true;
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
+                if (cmd === "change_access") {
+                    window.restartArgs = args;
+                    throw new Error("Consent declined");
+                }
                 if (cmd === "ready") return window.nativeShow(11);
                 if (cmd === "frame") window.frameToken = args.token;
                 if (cmd === "session" && window.noTarget)
@@ -610,7 +614,9 @@ try {
                     return new Promise(resolve => { window.stalled[cmd] = resolve; });
                 if (cmd === "session")
                     return {
-                        generation: window.stalled ? 13 : 11,
+                        generation: window.access ? window.opening : window.stalled ? 13 : 11,
+                        access: window.access,
+                        elevated: window.access?.kind === "return",
                         controller: "Battery unavailable",
                         foreground: "game",
                         demo: false,
@@ -619,6 +625,7 @@ try {
                             {
                                 id: "game",
                                 title: "Example",
+                                elevated: window.access?.kind === "elevate",
                                 pid: 2,
                                 process: "Example.exe",
                             },
@@ -772,6 +779,21 @@ try {
     assert.equal(await reopenLevel.inputValue(), "54");
     await steam.evaluate(() => window.finishWrite(false));
     assert.equal(await reopenLevel.inputValue(), "54");
+    await steam.bringToFront();
+    const access = (kind, instance) => steam.evaluate(async ([kind, instance]) => {
+        window.access = {kind, instance, window: "game"};
+        await window.nativeShow(++window.opening);
+    }, [kind, instance]);
+    await access("elevate", "one");
+    await steam.getByText("Not now", {exact: true}).click();
+    await access("elevate", "one");
+    assert.equal(await steam.locator("dialog").isVisible(), false);
+    await access("elevate", "two");
+    await steam.getByRole("button", {name: "Restart as administrator"}).click();
+    await steam.waitForFunction(() => window.restartArgs?.id === "game");
+    await access("return", "two");
+    await steam.getByRole("button", {name: "Return to standard mode"}).click();
+    await steam.waitForFunction(() => window.restartArgs?.id === null);
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",

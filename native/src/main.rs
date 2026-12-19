@@ -9,6 +9,7 @@ mod focus;
 mod instance;
 mod integration;
 mod outside;
+mod restart;
 mod shortcuts;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
@@ -853,9 +854,26 @@ fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
-        open(&window, Destination::Foreground, None);
+        if ACTIVATION.get().is_some() {
+            open(&window, Destination::Foreground, None);
+        }
         return;
     }
+    if flag("--handoff") {
+        std::thread::spawn(move || {
+            if restart::accept() {
+                let host = window.clone();
+                let _ = window.run_on_main_thread(move || start_host(host));
+            } else {
+                window.app_handle().exit(1);
+            }
+        });
+        return;
+    }
+    start_host(window)
+}
+
+fn start_host(window: WebviewWindow) {
     log("ready");
     if let Err(e) = integration::tray(&window) {
         log(&format!("Tray unavailable: {e}"));
@@ -872,7 +890,12 @@ fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>
     std::thread::spawn(move || shortcuts(a));
     let b = window.clone();
     std::thread::spawn(move || controller(b));
-    if !flag("--startup") {
+    if let Some((monitor, target)) = restart::destination() {
+        open(&window, Destination::Monitor(monitor), None);
+        if let Some(identity) = target {
+            *PREV.lock().unwrap() = Some(identity);
+        }
+    } else if !flag("--startup") {
         open(&window, Destination::Foreground, None);
     }
     let host = window.clone();
@@ -942,17 +965,23 @@ fn build_version(app: tauri::AppHandle) -> String {
 
 fn main() {
     START.set(Instant::now()).unwrap();
-    match instance::Activation::claim(flag("--startup") || flag("--verify") || flag("--demo")) {
-        Ok(Some(owner)) => {
-            let _ = ACTIVATION.set(owner);
-        }
-        Ok(None) => {
-            log("existing native instance");
+    if flag("--handoff") {
+        if !restart::prepare_child() {
             return;
         }
-        Err(error) => {
-            log(&format!("activation failed: {error}"));
-            std::process::exit(1);
+    } else {
+        match instance::Activation::claim(flag("--startup") || flag("--verify") || flag("--demo")) {
+            Ok(Some(owner)) => {
+                let _ = ACTIVATION.set(owner);
+            }
+            Ok(None) => {
+                log("existing native instance");
+                return;
+            }
+            Err(error) => {
+                log(&format!("activation failed: {error}"));
+                std::process::exit(1);
+            }
         }
     }
     log("starting");
@@ -998,6 +1027,7 @@ fn main() {
             outside::dismiss_on_click,
             build_version,
             integration::startup,
+            restart::change_access,
             desktop::session,
             desktop::act,
             desktop::mixer,

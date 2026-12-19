@@ -602,6 +602,8 @@ dialog {
     padding: 1.1em;
     color: inherit;
 }
+#dialog-title { overflow-wrap: anywhere; }
+#dialog-detail { margin: .5em 0 1em; line-height: 1.35; opacity: .86; }
 dialog::backdrop {
     background: #000b;
     backdrop-filter: blur(4px);

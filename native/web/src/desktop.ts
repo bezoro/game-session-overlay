@@ -11,7 +11,11 @@ export interface Target {
     maximized: boolean;
     pinned: boolean;
 }
+export type AccessOffer =
+    | { kind: "elevate"; instance: string; window: string }
+    | { kind: "return"; instance: string };
 export interface Session {
+    access?: AccessOffer | null;
     generation: number;
     demo: boolean;
     windows: Target[];

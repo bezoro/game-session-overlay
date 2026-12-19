@@ -1,0 +1,368 @@
+//! Consent-based host replacement. Each side owns its own event. The other
+//! side only observes it, including when crossing the integrity boundary.
+//! No action or command line supplied by the WebView is forwarded.
+use super::*;
+use game_session_overlay::targets;
+use std::os::windows::{
+    ffi::OsStrExt,
+    io::{AsRawHandle, FromRawHandle, OwnedHandle},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::{
+    Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Security::{GetTokenInformation, TokenLinkedToken, TOKEN_LINKED_TOKEN, TOKEN_QUERY},
+    System::Threading::*,
+    UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+};
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+static CHILD: OnceLock<Request> = OnceLock::new();
+
+struct Request {
+    nonce: String,
+    monitor: usize,
+    target: Option<String>,
+    admin: bool,
+}
+
+fn parse(args: &[String]) -> Option<Request> {
+    let [nonce, mode, display, window, ..] = args else {
+        return None;
+    };
+    if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let admin = match mode.as_str() {
+        "admin" => true,
+        "standard" => false,
+        _ => return None,
+    };
+    if window == "-" && admin {
+        return None;
+    }
+    Some(Request {
+        nonce: nonce.clone(),
+        admin,
+        monitor: display.parse().ok()?,
+        target: (window != "-").then(|| window.clone()),
+    })
+}
+
+fn event_name(nonce: &str, stage: &str, id: u32) -> Vec<u16> {
+    format!(r"Local\Bezoro.GameSessionOverlay.Transfer.{nonce}.{stage}.{id}")
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
+fn own(raw: HANDLE) -> Result<OwnedHandle, String> {
+    if raw.is_null() {
+        Err(std::io::Error::last_os_error().to_string())
+    } else {
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+}
+
+fn create(name: &[u16]) -> Result<OwnedHandle, String> {
+    unsafe {
+        let event = CreateEventW(null_mut(), 1, 0, name.as_ptr());
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        let handle = own(event)?;
+        if exists {
+            return Err("Restart already in progress.".into());
+        }
+        Ok(handle)
+    }
+}
+
+fn signalled(name: &[u16]) -> bool {
+    unsafe {
+        own(OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()))
+            .is_ok_and(|e| WaitForSingleObject(e.as_raw_handle(), 0) == WAIT_OBJECT_0)
+    }
+}
+
+fn lookup(id: &str) -> Option<targets::Target> {
+    let hwnd = usize::from_str_radix(id.split('-').next()?, 16).ok()?;
+    observe(hwnd).filter(|t| t.id == id)
+}
+
+impl Request {
+    fn valid(&self) -> bool {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as _,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(self.monitor as HMONITOR, &mut info) } == 0 {
+            return false;
+        }
+        !self.admin
+            || self.target.as_deref().and_then(lookup).is_some_and(|t| {
+                t.elevated == Some(true)
+                    && !targets::launcher(&t.process)
+                    && !t.process.eq_ignore_ascii_case("explorer.exe")
+            })
+    }
+
+    fn parameters(&self) -> String {
+        let mode = if self.admin { "admin" } else { "standard" };
+        let target = self.target.as_deref().unwrap_or("-");
+        let mut args = format!("--handoff {} {mode} {} {target}", self.nonce, self.monitor);
+        for option in ["--guide", "--diagnostics", "--blur"] {
+            if flag(option) {
+                args.push(' ');
+                args.push_str(option)
+            }
+        }
+        args
+    }
+}
+
+// A credential prompt can select a different Windows account. Derive the
+// rendezvous namespace independently on each side so that cannot complete.
+fn account() -> Result<String, String> {
+    use windows_sys::Win32::Security::{GetLengthSid, TokenUser, TOKEN_USER};
+    unsafe {
+        let mut raw = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
+            return Err("Cannot read Windows identity.".into());
+        }
+        let token = own(raw)?;
+        let mut data = [0usize; 64];
+        let mut written = 0;
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            data.as_mut_ptr().cast(),
+            size_of_val(&data) as u32,
+            &mut written,
+        ) == 0
+        {
+            return Err("Cannot verify Windows identity.".into());
+        }
+        let sid = (*data.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        let bytes = std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize);
+        Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
+pub fn prepare_child() -> bool {
+    let args: Vec<_> = env::args().skip(2).collect();
+    let Some(req) = parse(&args) else {
+        return false;
+    };
+    if targets::own_elevation() != Some(req.admin) || !req.valid() {
+        return false;
+    }
+    CHILD.set(req).is_ok()
+}
+
+pub fn destination() -> Option<(usize, Option<Identity>)> {
+    let req = CHILD.get()?;
+    Some((
+        req.monitor,
+        req.target.as_deref().and_then(lookup).map(|t| t.identity),
+    ))
+}
+
+// Called only in the replacement, before starting input listeners.
+pub fn accept() -> bool {
+    let Some(req) = CHILD.get() else { return false };
+    let id = std::process::id();
+    let Ok(ready) = create(&event_name(&req.nonce, "ready", id)) else {
+        return false;
+    };
+    let Ok(user) = account() else { return false };
+    let name = event_name(&req.nonce, &user, 0);
+    let Ok(grant) = own(unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) })
+    else {
+        return false;
+    };
+    if !req.valid() || unsafe { SetEvent(ready.as_raw_handle()) } == 0 {
+        return false;
+    }
+    if unsafe { WaitForSingleObject(grant.as_raw_handle(), 20_000) } != WAIT_OBJECT_0 {
+        return false;
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if let Ok(Some(owner)) = instance::Activation::claim(true) {
+            return ACTIVATION.set(owner).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn launch(req: &Request) -> Result<OwnedHandle, String> {
+    let path = env::current_exe().map_err(|e| e.to_string())?;
+    let image: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut args: Vec<u16> = req.parameters().encode_utf16().chain([0]).collect();
+    unsafe {
+        if req.admin {
+            let mut call = SHELLEXECUTEINFOW {
+                cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
+                fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+                lpVerb: windows_sys::w!("runas"),
+                lpFile: image.as_ptr(),
+                lpParameters: args.as_ptr(),
+                nShow: SW_SHOWNORMAL,
+                ..Default::default()
+            };
+            if ShellExecuteExW(&mut call) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            return own(call.hProcess);
+        }
+        // Use only our own UAC-linked token. The child independently verifies
+        // it really is standard before it advertises readiness.
+        let mut raw = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
+            return Err("Cannot read current privileges.".into());
+        }
+        let token = own(raw)?;
+        let mut link = TOKEN_LINKED_TOKEN::default();
+        let mut len = 0;
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenLinkedToken,
+            (&mut link as *mut TOKEN_LINKED_TOKEN).cast(),
+            size_of::<TOKEN_LINKED_TOKEN>() as _,
+            &mut len,
+        ) == 0
+        {
+            return Err("No standard Windows session is available.".into());
+        }
+        let limited = own(link.LinkedToken)?;
+        let mut command: Vec<u16> = "\"overlay.exe\" ".encode_utf16().collect();
+        command.append(&mut args);
+        let si = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as _,
+            ..Default::default()
+        };
+        let mut pi = PROCESS_INFORMATION::default();
+        if CreateProcessWithTokenW(
+            limited.as_raw_handle(),
+            0,
+            image.as_ptr(),
+            command.as_mut_ptr(),
+            0,
+            null_mut(),
+            null_mut(),
+            &si,
+            &mut pi,
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        drop(own(pi.hThread));
+        own(pi.hProcess)
+    }
+}
+
+fn transfer(window: WebviewWindow, token: u32, id: Option<String>) -> Result<(), String> {
+    let owner = handle(&window);
+    let valid = || {
+        desktop::GENERATION.load(Ordering::Acquire) == token
+            && !focus::closing()
+            && unsafe { IsWindowVisible(owner) != 0 }
+    };
+    if !valid() || flag("--demo") || !focus::accepts_input(owner) {
+        return Err("Session changed.".into());
+    }
+    let admin = id.is_some();
+    if targets::own_elevation() != Some(!admin) {
+        return Err("Cannot confirm current privileges.".into());
+    }
+    let target = if let Some(key) = id {
+        Some(lookup(&key).ok_or("Game closed.")?.id)
+    } else {
+        PREV.lock().unwrap().map(Identity::key)
+    };
+    let req = Request {
+        nonce: format!(
+            "{:032x}",
+            windows_core::GUID::new()
+                .map_err(|e| e.to_string())?
+                .to_u128()
+        ),
+        admin,
+        target,
+        monitor: unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONULL) } as usize,
+    };
+    let grant = create(&event_name(&req.nonce, &account()?, 0))?;
+    focus::before_switch(token, owner as usize)?;
+    if !req.valid() || !valid() || !focus::accepts_input(owner) {
+        return Err("Game or display changed.".into());
+    }
+    let child = launch(&req)?;
+    let pid = unsafe { GetProcessId(child.as_raw_handle()) };
+    if pid == 0 {
+        return Err("Cannot identify replacement overlay.".into());
+    }
+    let ready = event_name(&req.nonce, "ready", pid);
+    let start = Instant::now();
+    while valid() && start.elapsed() < Duration::from_secs(15) {
+        if unsafe { WaitForSingleObject(child.as_raw_handle(), 50) } != WAIT_TIMEOUT {
+            break;
+        }
+        if signalled(&ready) {
+            if !req.valid() || !valid() {
+                break;
+            }
+            if unsafe { SetEvent(grant.as_raw_handle()) } == 0 {
+                break;
+            }
+            window.app_handle().exit(0);
+            return Ok(());
+        }
+    }
+    Err("Restart cancelled. This overlay is still running.".into())
+}
+
+#[tauri::command]
+pub async fn change_access(
+    window: WebviewWindow,
+    token: u32,
+    id: Option<String>,
+) -> Result<(), String> {
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return Err("Restart already pending.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = transfer(window, token, id);
+        if result.is_err() {
+            BUSY.store(false, Ordering::Release);
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Restart worker stopped.".to_string())?
+}
+
+#[test]
+fn malformed_handoffs_never_start_a_host() {
+    let mut args = vec!["a".repeat(32), "standard".into(), "1".into(), "-".into()];
+    assert!(!parse(&args).unwrap().admin);
+    args[1] = "admin".into();
+    assert!(parse(&args).is_none());
+    args[3] = "a-1-b-3".into();
+    assert!(parse(&args).unwrap().admin);
+    args[0] = "invalid".into();
+    assert!(parse(&args).is_none());
+    assert!(parse(&[]).is_none());
+}
+
+#[test]
+fn transfer_signals_are_one_shot_and_scoped_to_the_user_and_attempt() {
+    let nonce = windows_core::GUID::new().unwrap().to_u128().to_string();
+    let name = event_name(&nonce, &account().unwrap(), 0);
+    let grant = create(&name).unwrap();
+    assert!(create(&name).is_err());
+    assert!(!signalled(&name));
+    assert_ne!(unsafe { SetEvent(grant.as_raw_handle()) }, 0);
+    assert!(signalled(&name));
+    assert!(!signalled(&event_name(&nonce, "another-account", 0)));
+    drop(grant);
+    assert!(!signalled(&name));
+}

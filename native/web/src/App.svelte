@@ -285,7 +285,46 @@
         profiles.profiles.push({ ...profile, name });
         choose(name);
     }
-    function ask(text: string, action: () => void) {
+    const offered = new Set<string>();
+    let detail = $state("");
+    let acceptLabel = $state("Confirm");
+    let declineLabel = $state("Cancel");
+    let restarting = $state(false);
+    async function restartAccess(id: string | null) {
+        if (restarting || hidden || !native || session.demo) return;
+        const started = epoch;
+        restarting = true;
+        try {
+            await invoke("change_access", { token: openingToken, id });
+        } catch (error) {
+            if (started === epoch) notify(error);
+        } finally {
+            restarting = false;
+        }
+    }
+    function offerAccess() {
+        const offer = session.access;
+        if (!offer || hidden || popup.open || picker || tab || page || restarting ||
+            !native || session.demo || session.generation !== openingToken) return;
+        const key = offer.kind + offer.instance;
+        if (offered.has(key)) return;
+        if (offer.kind === "elevate") {
+            if (session.elevated !== false || game?.id !== offer.window || game.elevated !== true) return;
+            ask(appName(game) + " is running as administrator",
+                () => restartAccess(offer.window), "Restart as administrator", "Not now",
+                session.steam ? "Closing this game or opening Steam Overlay may require the same access." : "Closing this application may require the same access.");
+        } else {
+            if (session.elevated !== true) return;
+            ask("Return to standard mode?",
+                () => restartAccess(null), "Return to standard mode", "Stay elevated",
+                "The last game that needed administrator access has closed.");
+        }
+        offered.add(key);
+    }
+    function ask(text: string, action: () => void, accept = "Confirm", decline = "Cancel", description = "") {
+        detail = description;
+        acceptLabel = accept;
+        declineLabel = decline;
         modal = text;
         confirm = action;
         popup.showModal();
@@ -488,6 +527,7 @@
                 return;
             }
             session = now;
+            if (windowFocused) offerAccess();
             checkBattery(now.controller);
             if (selected && !target && page === "Window options") {
                 page = "";
@@ -582,7 +622,7 @@
             );
         }
         if (opening !== epoch) return;
-        await focusFirst();
+        if (!popup.open) await focusFirst();
         if (native) {
             const deadline = performance.now() + 500;
             function reportFocus() {
@@ -1401,7 +1441,13 @@
                     {#if t.elevated && session.elevated === false}<p>
                             Some window actions may require administrator
                             approval.
-                        </p>{/if}
+                        </p>
+                        {#if !session.demo && !launcherFor(t) && t.process.toLowerCase() !== "explorer.exe"}
+                            <button class="row" disabled={restarting} onclick={() => restartAccess(t.id)}>
+                                <ShieldCheck />Restart as administrator
+                            </button>
+                        {/if}
+                    {/if}
                     {#if channel(t)}{@render slider(
                             channel(t)!,
                             "App volume",
@@ -2165,6 +2211,11 @@
                         <Gamepad2 />Controller shortcuts<small>{activationLabels[activation]}</small><ChevronRight />
                     </button>
                     <h3>Settings</h3>
+                    {#if session.elevated === true && !session.demo}
+                        <button class="row" disabled={restarting} onclick={() => restartAccess(null)}>
+                            <ShieldCheck />Return to standard mode
+                        </button>
+                    {/if}
                     {@render setting("Appearance")}{@render setting(
                         "Preferences",
                     )}
@@ -2236,17 +2287,18 @@
         </button>
     </footer>
     {#if message}<aside role="status">{message}</aside>{/if}
-    <dialog bind:this={popup}>
-        <h2>{modal}</h2>
+    <dialog bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
+        <h2 id="dialog-title">{modal}</h2>
+        {#if detail}<p id="dialog-detail">{detail}</p>{/if}
         <div class="pair">
-            <button onclick={() => popup.close()}>Cancel</button><button
-                class="danger"
+            <button onclick={() => popup.close()}>{declineLabel}</button><button
+                class:danger={acceptLabel === "Confirm"}
                 onclick={() => {
                     popup.close();
                     confirm();
                 }}
             >
-                Confirm
+                {acceptLabel}
             </button>
         </div>
     </dialog>
