@@ -199,8 +199,23 @@ fn panel_uses_physical_display_pixels() {
     );
 }
 #[test]
-#[ignore = "Moves an invisible test window between connected monitors"]
+#[ignore = "Requires at least two connected displays with different DPI settings"]
 fn hidden_panel_mixed_dpi() {
+    let scales = exercise_hidden_panel();
+    assert!(
+        scales.len() >= 2,
+        "Connect displays with different DPI settings"
+    );
+}
+
+#[test]
+#[ignore = "Requires an interactive Windows desktop"]
+fn hidden_panel_desktop() {
+    assert!(!exercise_hidden_panel().is_empty());
+}
+
+#[cfg(test)]
+fn exercise_hidden_panel() -> std::collections::BTreeSet<u32> {
     use windows_sys::Win32::UI::HiDpi::*;
     unsafe {
         let old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -237,14 +252,20 @@ fn hidden_panel_mixed_dpi() {
             Some(collect),
             &mut screens as *mut _ as isize,
         );
+        let mut scales = std::collections::BTreeSet::new();
         for r in screens.iter().chain(screens.iter().rev()) {
-            place_panel(h, *r, false).unwrap();
-            eprintln!("width={} dpi={}", r.right - r.left, GetDpiForWindow(h));
-            assert_eq!(IsWindowVisible(h), 0);
+            for right in [false, true] {
+                place_panel(h, *r, right).unwrap();
+                assert_eq!(IsWindowVisible(h), 0);
+            }
+            let dpi = GetDpiForWindow(h);
+            assert_ne!(dpi, 0);
+            scales.insert(dpi);
+            eprintln!("width={} dpi={}", r.right - r.left, dpi);
         }
         DestroyWindow(h);
         SetThreadDpiAwarenessContext(old);
-        assert!(screens.len() >= 2);
+        scales
     }
 }
 
