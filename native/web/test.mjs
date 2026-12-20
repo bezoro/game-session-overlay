@@ -221,6 +221,19 @@ try {
     await click("Cancel");
     assert.equal(await p.locator(".tile").count(), 2);
     await click("Preferences");
+    await p.getByRole("button",{name:/^Navigation sounds/}).click();
+    await p.getByRole("button",{name:/^Slider/}).click();
+    await p.getByRole("button",{name:/^All sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),4);
+    await p.reload();
+    await click("System");
+    await click("Preferences");
+    await p.getByRole("button",{name:/^Navigation sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),4);
+    await p.getByRole("button",{name:/^All sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),1);
+    assert(await p.getByRole("button",{name:"Preview Slider"}).isDisabled());
+    await key("Escape");
     const outside = p.getByRole("button", {name:/Dismiss on outside click/});
     assert.equal(await outside.getAttribute("aria-pressed"),"true");
     await outside.click();
@@ -641,6 +654,10 @@ try {
         window.isTauri = true;
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
+                if (cmd === "navigation_sound") {
+                    (window.cues ??= []).push(args);
+                    return;
+                }
                 if (cmd === "change_access") {
                     window.restartArgs = args;
                     throw new Error("Consent declined");
@@ -819,6 +836,12 @@ try {
     assert.equal(await reopenLevel.inputValue(), "54");
     await steam.evaluate(() => window.finishWrite(false));
     assert.equal(await reopenLevel.inputValue(), "54");
+    await steam.evaluate(()=>{window.cues=[];window.delayWrite=false;});
+    await setReopenedLevel(70);
+    await setReopenedLevel(75);
+    await setReopenedLevel(73);
+    await setReopenedLevel(73);
+    assert.deepEqual(await steam.evaluate(()=>window.cues.filter(x=>x.cue==="slider").map(x=>x.count)),[16,5,2]);
     await steam.bringToFront();
     const access = (kind, instance) => steam.evaluate(async ([kind, instance]) => {
         window.access = {kind, instance, window: "game"};

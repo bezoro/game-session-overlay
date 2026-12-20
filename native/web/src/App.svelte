@@ -574,6 +574,28 @@
         document.documentElement.classList.toggle("padCursor", hide);
         if (native) invoke("controller_cursor", { hide }).catch(notify);
     });
+    const cueLabels = { open: "Open", close: "Close", selection: "Selection", slider: "Slider" };
+    type Cue = keyof typeof cueLabels;
+    const cues = Object.keys(cueLabels) as Cue[];
+    function loadSounds() {
+        const defaults = { enabled: true, open: true, close: true, selection: true, slider: true };
+        try {
+            const saved = JSON.parse(localStorage.getItem("navigation.sounds") ?? "{}");
+            for (const key of ["enabled" as const, ...cues])
+                if (typeof saved?.[key] === "boolean") defaults[key] = saved[key];
+        } catch { /* Fall back to the built-in choices. */ }
+        return defaults;
+    }
+    let sounds = $state(loadSounds());
+    function toggleSound(key: Cue | "enabled") {
+        sounds[key] = !sounds[key];
+        localStorage.setItem("navigation.sounds", JSON.stringify(sounds));
+        if (native) invoke("configure_sounds", { settings: $state.snapshot(sounds) }).catch(notify);
+    }
+    function cue(name: Cue, count = 1) {
+        if (!native || !count || hidden || !sounds.enabled || !sounds[name]) return;
+        invoke("navigation_sound", {token: openingToken, cue: name, count}).catch(()=>{});
+    }
     let openingToken = $state(0);
     let gallery = $state<ReturnType<typeof Gallery>>();
     let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
@@ -781,6 +803,7 @@
     ) {
         const master = c === playbackDevices?.master;
         if (master && changingOutput) return;
+        if ("percent" in change) cue("slider", Math.abs(change.percent - c.percent));
         const ids = c.members ?? [c.id];
         if (c.members) {
             for (const member of mixer.channels)
@@ -1012,6 +1035,13 @@
         activeId = t.closest<HTMLElement>("[data-id]")?.dataset.id ?? "";
     }
     function input(key: string, fromPad = false) {
+        const before = document.activeElement;
+        const previousTab = tab;
+        dispatchInput(key, fromPad);
+        if (key.startsWith("Arrow") && before !== document.activeElement || previousTab !== tab)
+            cue("selection");
+    }
+    function dispatchInput(key: string, fromPad: boolean) {
         if (hidden) {
             if (!native) show();
             return;
@@ -1298,7 +1328,8 @@
         });
         if (native) {
             invoke("dismiss_on_click", {enabled: dismissOutside}).catch(notify);
-            invoke("ready", { placement: placementValue(), settings: { key: activation, deadzone, holdMs } }).catch(notify);
+            invoke("configure_sounds", { settings: $state.snapshot(sounds) }).catch(notify)
+                .then(() => invoke("ready", { placement: placementValue(), settings: { key: activation, deadzone, holdMs } })).catch(notify);
         } else show();
         const interval = setInterval(() => {
             time();
@@ -1898,8 +1929,25 @@
                     <button class="row" disabled={!buildVersion} onclick={copyBuildInfo}>
                         <Copy />Copy build info
                     </button>
+                {:else if page === "Navigation sounds"}
+                    <h2>Navigation sounds</h2>
+                    <button class="row" aria-pressed={sounds.enabled} onclick={() => toggleSound("enabled")}>
+                        <Music />All sounds<small>{sounds.enabled ? "On" : "Off"}</small>
+                    </button>
+                    {#each cues as key}
+                        <div class="cue">
+                            <button class="row" aria-pressed={sounds[key]} onclick={() => toggleSound(key)}>
+                                {cueLabels[key]}<small>{sounds[key] ? "On" : "Off"}</small>
+                            </button>
+                            <button disabled={!sounds.enabled || !sounds[key]} aria-label={"Preview " + cueLabels[key]}
+                                onclick={() => cue(key)}><Play /></button>
+                        </div>
+                    {/each}
                 {:else if page === "Preferences"}
                     <h2>{page}</h2>
+                    <button class="row" onclick={() => go("Navigation sounds")}>
+                        <Music />Navigation sounds<small>{sounds.enabled ? "On" : "Off"}</small><ChevronRight />
+                    </button>
                     <button
                         class="row"
                         onclick={() => {

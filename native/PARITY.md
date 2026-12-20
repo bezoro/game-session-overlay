@@ -76,7 +76,7 @@ The preview saves 4K-capable PNGs under Pictures / Game Session Overlay. A verif
 
 ### Windows HDR per display
 
-Planned for System → Display. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
+Read-only discovery is available in System → Display details. The local 60 Hz display reported Unsupported. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
 
 - [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
 - [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
@@ -84,6 +84,8 @@ Planned for System → Display. Start with read-only discovery and test the phys
 - [ ] **Quick access.** Offer an optional manual HDR toggle with the display name and current state. Switching profiles must leave HDR unchanged.
 
 ### Navigation sounds
+
+The preview uses a native PCM worker independent of WebView suspension. Browser checks cover individual and global choices across reloads, plus 70 to 75 to 73 and an unchanged boundary. Physical playback and stream latency remain pending.
 
 In System → Preferences → Navigation sounds, provide an All sounds master switch and an independent switch for each cue below. Make every switch and preview accessible by controller. Turning off All sounds silences all overlay cues and previews without changing individual choices, game audio or Windows volume. Restore the chosen combination when re-enabled. Persist both levels across restarts.
 

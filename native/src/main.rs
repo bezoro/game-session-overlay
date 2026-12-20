@@ -11,6 +11,7 @@ mod integration;
 mod outside;
 mod restart;
 mod shortcuts;
+mod sounds;
 mod steam;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
@@ -340,6 +341,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
         log(&e.to_string());
         return;
     }
+    sounds::play(sounds::Cue::Open, 1);
     let _ = w.set_focus();
     *OPEN.lock().unwrap() = Some((start, from_pad));
     outside::visible(true);
@@ -366,6 +368,7 @@ fn finish_hide(window: WebviewWindow, park_cursor: bool) {
         outside::visible(false);
         let _ = window.hide();
         if IsWindowVisible(h) == 0 {
+            sounds::play(sounds::Cue::Close, 1);
             // All close paths update the WebView only after Windows hides the panel.
             let _ = window.eval("window.nativeHidden?.()");
             budget(&window, true);
@@ -1037,6 +1040,8 @@ fn main() {
             quit,
             outside::dismiss_on_click,
             build_version,
+            sounds::configure_sounds,
+            sounds::navigation_sound,
             integration::startup,
             restart::change_access,
             desktop::session,
