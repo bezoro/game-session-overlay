@@ -371,3 +371,5 @@ fn stream_rules_find_game_and_launcher_independently() {
         );
     }
 }
+
+pub mod hdr;

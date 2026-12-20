@@ -100,6 +100,14 @@ enum Placement {
 }
 
 #[tauri::command]
+async fn display_details(window: WebviewWindow) -> Result<Vec<display::hdr::Screen>, String> {
+    let host = unsafe { MonitorFromWindow(handle(&window), MONITOR_DEFAULTTONULL) } as usize;
+    tauri::async_runtime::spawn_blocking(move || display::hdr::snapshot(host))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn displays() -> Result<Vec<display::Display>, String> {
     tauri::async_runtime::spawn_blocking(display::connected)
         .await
@@ -1022,6 +1030,7 @@ fn main() {
             configure_controls,
             guide_display,
             displays,
+            display_details,
             controller_cursor,
             frame,
             conceal,

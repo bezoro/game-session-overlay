@@ -168,6 +168,12 @@ try {
     await p.getByRole("button", { name: /Controller shortcuts/ }).click();
     await p.getByRole("button", { name: /Swap A and B/ }).click();
     await key("Escape");
+    await p.getByRole("button", {name:/Display details/}).click();
+    await p.getByText("120 Hz").waitFor();
+    await p.getByRole("button",{name:/Desktop/}).first().click();
+    await p.getByText("59.94 Hz").waitFor();
+    await p.getByText("Unsupported").waitFor();
+    await key("Escape");
     await p.getByRole("button", { name: /Guide display/ }).click();
     await click("Follow game");
     assert.match(

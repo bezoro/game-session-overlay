@@ -4,6 +4,7 @@
     import KeyboardPanel from "./KeyboardPanel.svelte";
     import { MousePointer2 } from "@lucide/svelte";
     import AppIcon from "./AppIcon.svelte";
+    import DisplayDetails from "./DisplayDetails.svelte";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
@@ -1640,6 +1641,8 @@
                     >
                         <Headphones />Windows sound settings<ChevronRight />
                     </button>
+                {:else if page === "Display details"}
+                    {#if !hidden}<DisplayDetails demo={session.demo} />{/if}
                 {:else if page === "Guide display"}
                     <h2>Guide display</h2>
                     <p>
@@ -2189,6 +2192,9 @@
                         <SlidersHorizontal />Quick access<ChevronRight />
                     </button>
                     <h3>Display</h3>
+                    <button class="row" onclick={() => go("Display details")}>
+                        <Monitor />Display details<small>HDR</small><ChevronRight />
+                    </button>
                     <button class="row" onclick={() => go("Guide display")}>
                         <Monitor />Guide display<small>
                             {displays[placement]}
