@@ -73,7 +73,7 @@ fn valid_folder(name: &str) -> bool {
 }
 
 // Keep directory handles open without delete sharing through the whole operation.
-pub(super) fn pin_folder(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn pin_folder(path: &Path) -> Result<fs::File, String> {
     let f = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)

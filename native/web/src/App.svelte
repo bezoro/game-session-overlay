@@ -5,6 +5,8 @@
     import { MousePointer2 } from "@lucide/svelte";
     import AppIcon from "./AppIcon.svelte";
     import DisplayDetails from "./DisplayDetails.svelte";
+    import Appearance from "./Appearance.svelte";
+    import { library, defaults as themeDefaults, css as themeCss, type Theme } from "./themes";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
@@ -90,6 +92,44 @@
         profile = $derived(
             profiles.profiles.find((x) => x.name === profiles.active)!,
         );
+    let themes = $state(library());
+    let editor = $state<ReturnType<typeof Appearance>>();
+    let draft = $state<Theme>();
+    let recovery = $state(false);
+    const assigned = $derived(themes.find(t=>t.name===profile.theme));
+    const appearance = $derived(recovery ? themeDefaults("#ffc038") : draft ?? assigned ?? themeDefaults(profile.accent));
+    function applyTheme(theme:Theme, replacing?:string){
+        const next=themes.filter(t=>t.name!==replacing);
+        next.push(theme);
+        localStorage.setItem("themes.v1",JSON.stringify(next));
+        themes=next;
+        if(replacing) for(const p of profiles.profiles) if(p.theme===replacing) p.theme=theme.name;
+        profile.theme=theme.name;
+        save();
+        void back();
+    }
+    function removeTheme(name:string){
+        themes=themes.filter(t=>t.name!==name);
+        localStorage.setItem("themes.v1",JSON.stringify(themes));
+        for(const p of profiles.profiles) if(p.theme===name) delete p.theme;
+        save();
+        void back();
+        notify("Theme deleted. Affected profiles use their original colors.");
+    }
+    function recover(){
+        if(recovery)return;
+        cancelPad();
+        picker=false;
+        popup.close();
+        changeTab(0);
+        recovery=true;
+        ask("Restore this profile's default appearance?",()=>{
+            delete profile.theme;
+            profile.scale=100;
+            profile.accent="#ffc038";
+            save();
+        });
+    }
     let selected = $state(""),
         game = $derived(
             session.windows.find((x) => x.id === session.foreground),
@@ -733,7 +773,7 @@
         focusFirst();
     }
     async function back(depth = trail.length - 1) {
-        if (!popup.open && gallery?.handleKey("Escape")) return;
+        if (!popup.open && !picker && (gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
         if (popup.open) {
             popup.close();
             return;
@@ -993,6 +1033,7 @@
         if (percent !== c.percent) adjust(c, { percent });
     }
     function nativePressure(value: number) {
+        if(editor){editor.adjustOpacity(hidden || popup.open || !document.hasFocus()?0:value);return}
         if (!value || hidden || !document.hasFocus() || popup.open || picker) {
             stopPressure();
             return;
@@ -1057,7 +1098,7 @@
                 );
             return;
         }
-        if (gallery?.handleKey(key)) return;
+        if (gallery?.handleKey(key) || (key!=="Escape" && editor?.handleKey(key))) return;
         if (key === "Escape") {
             back();
             return;
@@ -1166,6 +1207,7 @@
         }
         if (e.altKey || e.metaKey || e.ctrlKey) return;
         pointer = false;
+        if (e.key === "F9") {e.preventDefault();recover();return;}
         if (e.key === "F8" && native) {
             desktop.exit();
             return;
@@ -1242,6 +1284,7 @@
             : physical === "x" || physical === "y"
                 ? mappedButton(physical.toUpperCase()).toLowerCase()
                 : physical;
+        if(key==="F9" && !hidden){recover();return;}
         const pendingRelease = onRelease;
         cancelPad();
         if (key === null || hidden || !document.hasFocus()) return;
@@ -1394,8 +1437,9 @@
     class:pad
     class:hidden={hidden && !native}
     data-hidden={hidden}
-    style:--accent={profile.accent}
-    style:--scale={profile.scale / 100}
+    style={themeCss(appearance)}
+    class:themed={!recovery && !!(assigned || draft)}
+    style:--scale={recovery ? 1 : profile.scale / 100}
 >
     <header>
         <img src="/logo.svg" alt="Game Session Overlay" />{@render shield(
@@ -1882,20 +1926,14 @@
                         </button>
                     {:else}<p>All available choices are in the list.</p>{/each}
                 {:else if page === "Appearance"}
-                    <h2>{page}</h2>
-                    {#each ["#ffc038", "#82cffc", "#75e5b6"] as accent, i}
-                        <button
-                            class="row"
-                            style:color={accent}
-                            onclick={() => {
-                                profile.accent = accent;
-                                save();
-                            }}
-                        >
-                            <Palette />{["Amber", "Ice", "Mint"][
-                                i
-                            ]}{#if accent === profile.accent}<Check />{/if}
-                        </button>{/each}
+                    {#if !hidden}
+                        {#key profile.name}
+                        <Appearance bind:this={editor} original={assigned ?? themeDefaults(profile.accent)}
+                            bank={themes} preview={value=>draft=value} apply={applyTheme}
+                            remove={removeTheme} cancel={()=>back()} {ask} {notify}
+                            demo={session.demo} token={openingToken}/>
+                        {/key}
+                    {/if}
                 {:else if page === "Controller shortcuts"}
                     <h2>Controller shortcuts</h2>
                     <h3>Open and hide</h3>
@@ -2027,14 +2065,14 @@
                                 Running apps <ChevronRight />
                             </span>
                         </button>{/if}
-                    <div class="pair separated">
+                    <div class="pair separated" style:order={appearance.layout.indexOf("Tools")+1}>
                         <button onclick={() => go("Screenshots")}>
                             <Camera />Screenshot
                         </button><button onclick={() => go("Keyboard")}>
                             <Keyboard />Keyboard
                         </button>
                     </div>
-                    <div class="strip separated">
+                    <div class="strip separated" style:order={appearance.layout.indexOf("Audio")+1}>
                         {#if game && channel(game)}{@render slider(
                                 channel(game)!,
                                 session.demo ? "Game volume" : "App volume",
@@ -2065,7 +2103,7 @@
                     </div>
                     {#each [quick.slice(0, 2), quick.slice(2)] as group}
                         {#if group.length}
-                            <div class="pair launch separated">
+                            <div class="pair launch separated" style:order={appearance.layout.indexOf("Shortcuts")+1}>
                                 {#each group as item (item)}
                                     <button onclick={() => launch(item)}>
                                         {#if item === "Playnite"}<Brand
@@ -2082,7 +2120,7 @@
                             </div>
                         {/if}
                     {/each}
-                    <div class="song separated">
+                    <div class="song separated" style:order={appearance.layout.indexOf("Media")+1}>
                         {#if media}<button
                                 class="cover"
                                 class:album={session.demo}
@@ -2344,7 +2382,7 @@
         </button>
     </footer>
     {#if message}<aside role="status">{message}</aside>{/if}
-    <dialog bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
+    <dialog onclose={()=>{if(!popup.open)recovery=false}} bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
         <h2 id="dialog-title">{modal}</h2>
         {#if detail}<p id="dialog-detail">{detail}</p>{/if}
         <div class="pair">

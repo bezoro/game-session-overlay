@@ -13,6 +13,7 @@ mod restart;
 mod shortcuts;
 mod sounds;
 mod steam;
+mod themes;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
@@ -486,6 +487,9 @@ fn shortcuts(w: WebviewWindow) {
 type Input = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
 fn direction(g: XINPUT_GAMEPAD, deadzone: i16) -> &'static str {
     let b = g.wButtons;
+    if b & 0xc000 == 0xc000 {
+        return "F9";
+    }
     if b & 1 != 0 || g.sThumbLY > deadzone {
         "ArrowUp"
     } else if b & 2 != 0 || g.sThumbLY < -deadzone {
@@ -1040,6 +1044,8 @@ fn main() {
             quit,
             outside::dismiss_on_click,
             build_version,
+            themes::export_theme,
+            themes::import_themes,
             sounds::configure_sounds,
             sounds::navigation_sound,
             integration::startup,

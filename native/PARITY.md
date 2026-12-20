@@ -101,6 +101,8 @@ Test rapid navigation, mute, output changes and device loss. Feedback must never
 
 ### Controller-first theme editor
 
+The native preview includes System > Appearance with a draft preview, palette, layout and a per-profile library. F9 or X + Y opens recovery with default colors. JSON exchange uses Documents / Game Session Overlay Themes. Browser checks cover preset cancellation, picker cancellation, application across reload and recovery without deleting the saved theme. Physical controller, TV readability and Windows file exchange still need live verification.
+
 Plan for System → Appearance. Every operation, including naming, file selection and recovery, must work from the couch without a mouse or physical keyboard.
 
 - [ ] **Shared theme settings.** Use one set of named colors, dimensions and effects across tabs, dialogs, notifications and control states. Preserve the current appearance and each profile’s saved accent when introducing themes. Check that microphone and output buttons share the standard button radius.

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { Delete, ArrowBigUp, Keyboard } from "@lucide/svelte";
-    let { destination, send, fallback }: {
+    let { destination, send, fallback, local=false }: {
+        local?: boolean;
         destination?: string;
         send: (text: string) => void;
         fallback: () => void;
@@ -16,8 +17,8 @@
     }
 </script>
 
-<h2>Keyboard</h2>
-<p title={destination}>{destination ? "Type in " + destination : "Previous window unavailable"}</p>
+<h2>{local ? destination : "Keyboard"}</h2>
+{#if !local}<p title={destination}>{destination ? "Type in " + destination : "Previous window unavailable"}</p>{/if}
 <output aria-label="Composed text" class:empty={!text}>{text || "Compose text"}</output>
 <div class="keys">
     {#each rows as row}
@@ -35,8 +36,8 @@
         <button aria-label="Backspace" onclick={() => text = text.slice(0,-1)}><Delete /></button>
     </div>
 </div>
-<button class="type" disabled={!text || !destination} onclick={() => send(text)}>Type text</button>
-<button class="row" onclick={fallback}><Keyboard />Windows keyboard</button>
+<button class="type" disabled={!text || !destination} onclick={() => send(text)}>{local ? "Accept" : "Type text"}</button>
+<button class="row" onclick={fallback}>{#if local}Cancel{:else}<Keyboard />Windows keyboard{/if}</button>
 
 <style>
     p { margin:.35em 0 .7em; opacity:.78; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

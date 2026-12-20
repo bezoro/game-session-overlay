@@ -14,6 +14,7 @@ export type Profile = {
     priority?: { id: string; name: string }[];
     scale: number;
     accent: string;
+    theme?: string;
 };
 export function defaults() {
     return {

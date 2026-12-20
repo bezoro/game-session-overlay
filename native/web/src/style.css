@@ -449,7 +449,7 @@ output {
     font-weight: 600;
 }
 input[type="range"] {
-    --fill: var(--accent);
+    --volume-fill: var(--fill, var(--accent));
     appearance: none;
     width: 100%;
     grid-column: 1/-1;
@@ -464,13 +464,13 @@ input::-webkit-slider-runnable-track {
     border-radius: 0.6em;
     background: linear-gradient(
         to right,
-        var(--fill) var(--value),
-        #ffffff38 var(--value)
+        var(--volume-fill) var(--value),
+        var(--track,#ffffff38) var(--value)
     );
 }
 input::-webkit-slider-thumb {
     appearance: none;
-    background: var(--fill);
+    background: var(--volume-fill);
     height: 0.88em;
     width: 0.88em;
     margin-top: -0.2em;
@@ -482,7 +482,7 @@ input:hover::-webkit-slider-thumb {
     box-shadow: 0 0 0 0.24em #fff4;
 }
 .muted input[type="range"] {
-    --fill: #99979a;
+    --volume-fill: var(--disabled,#99979a);
 }
 .muted output {
     color: #aaa8aa;
@@ -715,3 +715,34 @@ html.padCursor * {
 .cue {display:grid; grid-template-columns:minmax(0,1fr) 3.2em; gap:.45em; align-items:center; border-top:var(--line)}
 .cue button:last-child {aspect-ratio:1; color:var(--accent)}
 .cue button[aria-pressed=true] small {color:var(--accent)}
+
+article.themed {
+    --line:1px solid var(--divider);
+    background:linear-gradient(155deg,color-mix(in srgb,var(--panel) var(--opacity),transparent),color-mix(in srgb,var(--base) var(--opacity),transparent) 76%);
+    color:var(--text);
+    border-color:var(--border);
+    border-radius:var(--round);
+    backdrop-filter:blur(var(--blur));
+}
+.themed :is(button,.card,.box,.hero,.banner,.strip button,.menu,dialog,aside){border-radius:var(--round)}
+.themed :is(button,.row){padding-block:calc(.55em * var(--spacing))}
+.themed .row{min-height:calc(3em * var(--spacing))}
+.themed :is(small,.crumb,.caption){color:var(--secondary)}
+.themed button:disabled,.themed .muted output{color:var(--disabled)}
+.themed button:hover:enabled{background-color:var(--hover)}
+article.themed:not(.pointer) :is(button:focus,.volume:focus-within,.card:focus-within){
+    outline-color:var(--focus);
+    background-color:var(--selection);
+    box-shadow:0 0 .6em color-mix(in srgb,var(--focus) 25%,transparent)
+}
+.themed button:not(.danger) svg{color:var(--icons)}
+.themed .danger,.themed .danger svg{color:var(--error)}
+.themed .shield{color:var(--warning)}
+.themed [aria-pressed=true] small{color:var(--success)}
+.themed aside{background:var(--notification);color:var(--text)}
+.themed .active:after{background:var(--indicator)}
+.themed dialog{background:var(--panel);border-color:var(--border)}
+@media(forced-colors:active){
+    article.themed {background:Canvas;color:CanvasText;backdrop-filter:none}
+    article:not(.pointer) button:focus{outline:3px solid Highlight}
+}

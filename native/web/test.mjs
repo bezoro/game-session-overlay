@@ -857,6 +857,26 @@ try {
     await access("return", "two");
     await steam.getByRole("button", {name: "Return to standard mode"}).click();
     await steam.waitForFunction(() => window.restartArgs?.id === null);
+    await p.bringToFront();
+    await p.evaluate(() => localStorage.clear());
+    await p.reload();
+    await click("System");
+    await click("Appearance");
+    await click("Ice");
+    await click("Cancel");
+    assert.equal(await p.evaluate(() => localStorage.getItem("themes.v1")), null);
+    await click("Appearance");
+    await click("Mint");
+    await p.locator('[data-color="accent"]').click();
+    await click("Cancel");
+    await click("Apply");
+    await p.waitForFunction(() => localStorage.getItem("themes.v1"));
+    await p.reload();
+    await p.locator("article.themed").waitFor();
+    await key("F9");
+    await click("Confirm");
+    await p.locator("article.themed").waitFor({state:"detached"});
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("themes.v1")).length), 1);
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
