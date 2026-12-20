@@ -1,0 +1,900 @@
+import { chromium } from "playwright-core";
+import { preview } from "vite";
+import assert from "node:assert/strict";
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+const browser = await chromium.launch({ channel: "chrome" });
+try {
+    const p = await browser.newPage({
+        viewport: { width: 558, height: 964 },
+        reducedMotion: "reduce",
+    });
+    p.setDefaultTimeout(2600);
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    await p.goto(server.resolvedUrls.local[0]);
+    const key = (k) => p.keyboard.press(k);
+    const click = (name) =>
+        p.getByRole("button", { name, exact: true }).first().click();
+    await p.locator(".hero").waitFor();
+    for (const height of [684, 964, 1026, 1368, 2052]) {
+        await p.setViewportSize({
+            width: Math.round((height * 55) / 95),
+            height,
+        });
+        for (const tab of ["Session", "Apps", "System"]) {
+            await click(tab);
+            const overflow = await p
+                .locator("main")
+                .evaluate((m) => [
+                    m.scrollWidth - m.clientWidth,
+                    m.scrollHeight - m.clientHeight,
+                ]);
+            assert.equal(overflow[0], 0);
+            if (tab !== "System")
+                assert(overflow[1] < 2, tab + " overflow " + overflow);
+            if (tab === "Session") {
+                const radius = await p.locator(".pair.separated button").first()
+                    .evaluate(el => getComputedStyle(el).borderRadius);
+                const audioRadii = await p.locator(".strip > button:not(:first-child)")
+                    .evaluateAll(buttons => buttons.map(el => getComputedStyle(el).borderRadius));
+                assert.deepEqual(audioRadii, [radius, radius]);
+                const [above, below] = await p.locator(".hints").evaluate((row) => {
+                    const button = row.lastElementChild.getBoundingClientRect();
+                    return [
+                        button.top - row.previousElementSibling.getBoundingClientRect().bottom,
+                        row.nextElementSibling.getBoundingClientRect().top - button.bottom,
+                    ];
+                });
+                assert(above > 0 && Math.abs(above - below) < 1, `Shortcut gaps at ${height}px: ${above}, ${below}`);
+            }
+            if (height === 964 && process.env.GSO_SCREENSHOTS) {
+                await p.mouse.move(0, 0);
+                await p.screenshot({
+                    path: process.env.GSO_SCREENSHOTS + "/" + tab + ".png",
+                });
+            }
+        }
+    }
+    await click("Session");
+    await click("Keyboard");
+    await click("Shift");
+    await click("Q");
+    await click("Shift");
+    await click("#+=");
+    await click("ç");
+    assert.equal(await p.locator("output").textContent(), "Qç");
+    await click("Backspace");
+    assert.equal(await p.locator("output").textContent(), "Q");
+    await click("Type text");
+    await p.keyboard.press("Escape");
+    await click("Keyboard");
+    assert.equal(await p.locator("output").textContent(), "Compose text");
+    await p.keyboard.press("Escape");
+    await click("Screenshot");
+    await p.getByAltText("Screenshot preview").waitFor();
+    await click("Older");
+    assert.match(await p.locator(".caption").textContent(), /2 \/ 2/);
+    await click("Newer");
+    assert.match(await p.locator(".caption").textContent(), /1 \/ 2/);
+    await click("All screenshots");
+    await click("Open screenshot 1");
+    await p.getByAltText("Full screenshot").waitFor();
+    await key("PageDown");
+    assert.match(await p.locator(".caption").textContent(), /2 \/ 2/);
+    await key("PageUp");
+    await key("Escape");
+    assert.equal(await p.locator(":focus").getAttribute("aria-label"),"Open screenshot 1");
+    await click("Move to Recycle Bin");
+    await click("Cancel");
+    assert.equal(await p.locator(".photos button").count(),2);
+    await click("Move to Recycle Bin");
+    await click("Confirm");
+    await p.waitForFunction(()=>document.querySelectorAll(".photos button").length===1);
+    await p.keyboard.press("Escape");
+    await click("Mute Game volume");
+    assert.equal(
+        await p.getByRole("slider").getAttribute("aria-valuetext"),
+        "70%, muted",
+    );
+    await key("PageDown");
+    await key("ArrowDown");
+    await key("ArrowRight");
+    await key("y");
+    assert.equal(
+        await p.locator("input").nth(1).getAttribute("aria-valuetext"),
+        "41%, muted",
+    );
+
+    const app = p.locator(".card").nth(1);
+    await app.locator(".switch").focus();
+    await key("Tab");
+    await key("Enter");
+    await p.getByRole("button", { name: "Close window…" }).waitFor();
+    await key("Escape");
+    await app.locator(".speaker").focus();
+    await key("Enter");
+    assert.equal(
+        await app.locator("input").getAttribute("aria-valuetext"),
+        "41%",
+    );
+    await key("x");
+    await p.getByText("Move cursor to corner").waitFor();
+    await click("Move to this display");
+    assert.match(
+        await p.locator("aside").textContent(),
+        /Move to this display/,
+    );
+    await click("Close window…");
+    assert.equal(
+        await p.evaluate(() => document.activeElement.textContent.trim()),
+        "Cancel",
+    );
+    await key("Escape");
+    await key("Escape");
+    await p.locator(".switch").last().focus();
+    await key("ArrowDown");
+    assert.match(await p.locator(":focus").textContent(), /Previous window/);
+    await key("ArrowRight");
+    assert.match(await p.locator(":focus").textContent(), /Recent/);
+    await key("ArrowDown");
+    assert.match(await p.locator(":focus").textContent(), /Advanced mixer/);
+    await key("ArrowUp");
+    await key("ArrowRight");
+    await key("Enter");
+    assert.match(
+        await p.locator(".recentTitle").first().textContent(),
+        /Discord/,
+    );
+    assert.equal(await p.locator(".recentTitle").count(), 2);
+    await key("Escape");
+    await click("System");
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    await click("View + Menu");
+    assert.equal(await p.evaluate(() => localStorage.getItem("controller.activation")), "chord");
+    await p.getByRole("button", { name: /Swap X and Y/ }).click();
+    await p.reload();
+    await p.locator(".hero").waitFor();
+    await p.evaluate(() => {window.nativeKey("ArrowDown"); window.nativeKey("");});
+    assert.equal(await p.locator(".hints kbd").first().textContent().then(s => s.trim()), "Y");
+    await p.evaluate(() => {window.nativeKey("y"); window.nativeKey("");});
+    await p.getByText("Move cursor to corner").waitFor();
+    await click("System");
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    assert.equal(await p.getByRole("button", { name: "View + Menu" }).getAttribute("aria-pressed"), "true");
+    await p.getByRole("button", { name: /Swap X and Y/ }).click();
+    await click("Guide");
+    await p.getByRole("button", { name: /Swap A and B/ }).click();
+    await p.evaluate(() => {window.nativeKey("Enter"); window.nativeKey("");});
+    await p.getByRole("button", { name: /Controller shortcuts/ }).click();
+    await p.getByRole("button", { name: /Swap A and B/ }).click();
+    await key("Escape");
+    await p.getByRole("button", {name:/Display details/}).click();
+    await p.getByText("120 Hz").waitFor();
+    await p.getByRole("button",{name:/Desktop/}).first().click();
+    await p.getByText("59.94 Hz").waitFor();
+    await p.getByText("Unsupported").waitFor();
+    await key("Escape");
+    await p.getByRole("button", { name: /Guide display/ }).click();
+    await click("Follow game");
+    assert.match(
+        await p.getByRole("button", { name: /Guide display/ }).textContent(),
+        /Follow game/,
+    );
+    await p.getByRole("button", { name: /Guide display/ }).click();
+    await click("Priority list");
+    await click("Use this order");
+    await p.getByRole("button", { name: /Living room TV/ }).click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Living room TV/,
+    );
+    await p.getByLabel("Move Playnite up").click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Playnite/,
+    );
+    await p.getByLabel("Remove Steam").click();
+    assert.equal(
+        await p.locator(".priorityRow").filter({ hasText: "Steam" }).count(),
+        0,
+    );
+    await key("Escape");
+    await key("Escape");
+    await click("Quick access");
+    await click("Task View");
+    await p.getByLabel("Move Task View up").click();
+    await p.getByLabel("Hide Playnite").click();
+    assert.match(
+        await p.locator(".priorityRow").first().textContent(),
+        /Task View/,
+    );
+    await click("Restore defaults");
+    await key("Escape");
+    await p.getByRole("button", { name: /Edit profile/ }).click();
+    await p.getByLabel("Profile name").fill("Family TV");
+    await click("Rename");
+    await click("Save current output and volume");
+    await click("Apply audio");
+    await click("Cancel");
+    await key("Escape");
+    await click("Delete Desktop");
+    await click("Cancel");
+    assert.equal(await p.locator(".tile").count(), 2);
+    await click("Preferences");
+    await p.getByRole("button",{name:/^Navigation sounds/}).click();
+    await p.getByRole("button",{name:/^Slider/}).click();
+    await p.getByRole("button",{name:/^All sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),4);
+    await p.reload();
+    await click("System");
+    await click("Preferences");
+    await p.getByRole("button",{name:/^Navigation sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),4);
+    await p.getByRole("button",{name:/^All sounds/}).click();
+    assert.equal(await p.getByRole("button",{name:/^Preview /,disabled:true}).count(),1);
+    assert(await p.getByRole("button",{name:"Preview Slider"}).isDisabled());
+    await key("Escape");
+    const outside = p.getByRole("button", {name:/Dismiss on outside click/});
+    assert.equal(await outside.getAttribute("aria-pressed"),"true");
+    await outside.click();
+    await p.evaluate(() => window.nativeOutside(0));
+    assert.equal(await outside.getAttribute("aria-pressed"),"false");
+    await p.evaluate(() => window.nativeOutside(0,true));
+    assert.equal(await p.locator("article.hidden").count(),1);
+    await p.evaluate(() => window.nativeShow());
+    await click("System");
+    await click("Preferences");
+    await outside.click();
+    await p.evaluate(() => window.nativeOutside(123));
+    assert.equal(await outside.getAttribute("aria-pressed"),"true");
+    const startup = p.getByRole("button", {name:/Start with Windows/});
+    assert.equal(await startup.getAttribute("aria-pressed"), "true");
+    await startup.click();
+    assert.equal(await startup.getAttribute("aria-pressed"), "false");
+    await key("Escape");
+    await click("Preferences");
+    assert.equal(await startup.getAttribute("aria-pressed"), "false");
+    await startup.click();
+    await key("Escape");
+    assert.equal(
+        await p.evaluate(() => document.activeElement.textContent.trim()),
+        "Preferences",
+    );
+
+    await click("Session");
+    const slider = p.getByRole("slider");
+    const { x, y, width, height } = await slider.boundingBox();
+    const level = async () => Number(await slider.inputValue());
+    await p.mouse.move(x + width * 0.7, y + height / 2);
+    await p.mouse.down();
+    await p.mouse.move(x + width * 0.3, y + height / 2, { steps: 8 });
+    await p.mouse.up();
+    const start = await level();
+    assert(Math.abs(start - 30) < 3);
+    await p.locator(".speaker").focus();
+    const clock = new Date("2026-12-13T12:00:00Z");
+    await p.clock.install({ time: clock });
+    await p.clock.pauseAt(new Date(+clock + 1000));
+    const pad = (direction) =>
+        p.evaluate((k) => window.nativeKey(k), direction);
+    const trigger = (value) =>
+        p.evaluate((v) => window.nativePressure(v), value);
+    await trigger(1);
+    assert.equal(await level(), start + 1);
+    assert.equal(await p.locator("footer .trigger").count(), 2);
+    assert.equal(
+        await slider.evaluate((el) => getComputedStyle(el).cursor),
+        "none",
+    );
+    await p.clock.runFor(800);
+    const slow = await level();
+    await trigger(10);
+    await p.clock.runFor(800);
+    const fast = await level();
+    assert(fast - slow > slow - start && slow > start + 1);
+    await trigger(0);
+    await p.clock.runFor(500);
+    assert.equal(await level(), fast);
+    await trigger(-5);
+    await trigger(0);
+    assert.equal(await level(), fast - 1);
+
+    const tap = async (key) => {
+        await pad(key);
+        await pad("");
+    };
+    await tap("ArrowRight");
+    assert.equal(
+        await p.locator(":focus").getAttribute("aria-label"),
+        "Microphone",
+    );
+    await tap("ArrowRight");
+    assert.equal(
+        await p.locator(":focus").getAttribute("aria-label"),
+        "Audio output",
+    );
+    await tap("ArrowLeft");
+    await tap("ArrowLeft");
+    assert.equal(await p.locator(".volume :focus").count(), 1);
+    assert.equal(await level(), fast - 1);
+    await p.mouse.move(15, 15);
+    assert.notEqual(
+        await slider.evaluate((el) => getComputedStyle(el).cursor),
+        "none",
+    );
+    await slider.focus();
+    await key("ArrowRight");
+    assert.equal(await level(), fast);
+    const beforeMute = await slider.getAttribute("aria-valuetext");
+    await pad("Enter");
+    assert.equal(await slider.getAttribute("aria-valuetext"), beforeMute);
+    await pad(null);
+    await pad("");
+    assert.equal(await slider.getAttribute("aria-valuetext"), beforeMute);
+    await pad("Enter");
+    await pad("");
+    assert.notEqual(await slider.getAttribute("aria-valuetext"), beforeMute);
+    assert.equal(await level(), fast);
+    await pad("x");
+    await pad("");
+    await p.getByRole("slider", { name: "App volume" }).waitFor();
+    assert(await p.locator(".speaker:focus").count());
+    await trigger(-5);
+    await trigger(0);
+    assert.equal(await level(), fast - 1);
+    await pad("ArrowDown");
+    await pad("");
+    assert.equal(await p.locator(".volume :focus").count(), 0);
+    await pad("Escape");
+    await pad("");
+    await p.locator(".hero").waitFor();
+    await pad("Escape");
+    await p.clock.runFor(1800);
+    assert.equal(await p.locator("article.hidden").count(), 0);
+    await pad(null);
+    await pad("");
+    assert.equal(await p.locator("article.hidden").count(), 0);
+    await pad("Escape");
+    await pad("");
+    assert.equal(await p.locator("article.hidden").count(), 1);
+    await p.emulateMedia({ reducedMotion: "no-preference" });
+    const animation = () => p.locator(".screen").evaluate(el => getComputedStyle(el).animationName);
+    await p.evaluate(() => window.nativeShow(0, true));
+    assert.equal(await animation(), "none");
+    await key("PageDown");
+    assert.equal(await animation(), "slide");
+    await p.evaluate(() => window.nativeShow(0, true));
+    assert.equal(await animation(), "none");
+    const titlePage = await browser.newPage();
+    await titlePage.addInitScript(() => {
+        window.isTauri = true;
+        window.artReads = 0;
+        window.gameId = "1";
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow();
+                if (cmd === "conceal") return window.nativeHidden();
+                if (cmd === "session" && !window.gameId)
+                    return { generation: 4, windows: [], demo: false, elevated: false };
+                if (cmd === "artwork" && args.banner) {
+                    window.artReads++;
+                    return "/landscape.png?game=" + args.id;
+                }
+                if (cmd === "session") return {
+                    generation: 1,
+                    windows: [{
+                        id: window.gameId, title: "Monster Hunter Wilds",
+                        process: "MonsterHunterWilds.exe", pid: 1,
+                        elevated: false, gameLibrary: !window.client,
+                        ...window.client,
+                    }],
+                    foreground: window.gameId, opening: window.gameId,
+                    steam: !window.client, controller: "Full", demo: false, elevated: false,
+                };
+                if (cmd === "mixer") return {
+                    channels: [{pid:1, id:"1", percent:70, active:true}],
+                    microphone: {id:"1", muted:true},
+                };
+                return null;
+            },
+        };
+    });
+    await titlePage.goto(server.resolvedUrls.local[0]);
+    const title = titlePage.locator(".hero strong");
+    for (const height of [684, 964, 1368, 2052]) {
+        await titlePage.setViewportSize({width:Math.round(height * 55 / 95),height});
+        await title.waitFor();
+        assert.equal((await title.textContent()).trim(), "Monster Hunter Wilds");
+        await titlePage.waitForFunction(() => {
+            const el = document.querySelector(".hero strong");
+            return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1;
+        },null,{timeout:2000});
+    }
+    const art = () => titlePage.locator(".hero").evaluate(el => el.style.getPropertyValue("--game-art"));
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => {window.nativeKey("Escape"); window.nativeKey("");});
+    await titlePage.locator('article[data-hidden="true"]').waitFor({state:"attached", timeout:2000});
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeShow(2, true));
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeHidden());
+    assert.match(await art(), /game=1/);
+    await titlePage.evaluate(() => window.nativeShow(2, true));
+    assert.equal(await titlePage.evaluate(() => window.artReads), 1);
+    await titlePage.evaluate(() => {window.gameId = "2"; return window.nativeShow(3, true);});
+    assert.match(await art(), /game=2/);
+    assert.equal(await titlePage.evaluate(() => window.artReads), 2);
+    // A stream ends while the panel remains visible without keyboard focus.
+    await titlePage.evaluate(() => {
+        document.hasFocus = () => false;
+        window.dispatchEvent(new Event("blur"));
+        window.gameId = null;
+    });
+    await titlePage.getByText("Choose a window", {exact:true}).waitFor({timeout:6500});
+    assert.equal(await art(), "");
+    assert.equal(await titlePage.getByText("Steam Overlay", {exact:true}).count(), 0);
+    await titlePage.evaluate(() => {
+        delete document.hasFocus;
+        window.dispatchEvent(new Event("focus"));
+        return window.nativeShow(4);
+    });
+    await titlePage.getByText("Volume mixer", {exact:true}).waitFor({timeout:2500});
+    for (const height of [684, 964, 1026, 1368, 2052]) {
+        await titlePage.setViewportSize({width:Math.round(height * 55 / 95),height});
+        const offset = await titlePage.locator(".strip").evaluate(row => {
+            const divider = el => el.getBoundingClientRect().top + parseFloat(getComputedStyle(el, "::before").top);
+            const midpoint = (divider(row) + divider(row.nextElementSibling)) / 2;
+            return Math.max(...Array.from(row.children, child => {
+                const rect = child.getBoundingClientRect();
+                return Math.abs(rect.y + rect.height / 2 - midpoint);
+            }));
+        });
+        assert(offset < 1, "Mixer center offset " + offset);
+    }
+    assert.deepEqual(await titlePage.locator(".song .row svg").evaluateAll(icons =>
+        icons.map(icon => getComputedStyle(icon).fill)), ["none", "none"]);
+    for (const [process, caption, expected] of [
+        ["steamwebhelper.exe", "Steam Big Picture Mode", "Steam Big Picture"],
+        ["steamwebhelper.exe", "Steam", "Steam"],
+        ["STEAM.EXE", "Big Picture", "Steam Big Picture"],
+        ["steam.exe", "", "Steam"],
+        ["Playnite.FullscreenApp.exe", "", "Playnite Fullscreen"],
+        ["PLAYNITE.DESKTOPAPP.EXE", "Playnite", "Playnite"],
+        ["Playnite.BrowserProcess.exe", "Playnite", "Playnite.BrowserProcess"],
+        ["Editor.exe", "Steam Big Picture Mode", "Editor"],
+    ]) {
+        await titlePage.evaluate(([process, title]) => {
+            window.gameId = "client";
+            window.client = { process, title };
+            return window.nativeShow(5, true);
+        }, [process, caption]);
+        assert.equal((await title.textContent()).trim(), expected);
+        const client = expected.split(" ")[0].toLowerCase();
+        if (client === "steam" || client === "playnite") {
+            assert.match(await art(), new RegExp(client + "[.]webp"));
+            await titlePage.evaluate(async name => {
+                const image = new Image();
+                image.src = "/" + name + ".webp";
+                await image.decode();
+            }, client);
+        }
+    }
+    for (const motion of ["no-preference", "reduce"]) {
+        await titlePage.emulateMedia({ reducedMotion: motion });
+        await titlePage.evaluate(() => window.nativeHidden());
+        const panel = titlePage.locator("article");
+        assert.equal(await panel.evaluate(el => getComputedStyle(el).opacity), "0");
+        await titlePage.evaluate(() => window.nativeShow(6, true));
+        const paused = await panel.evaluate(el => {
+            const animation = el.getAnimations().find(a => a.animationName === "panel-open");
+            if (animation) {
+                animation.pause();
+                animation.currentTime = 80;
+            }
+            const style = getComputedStyle(el);
+            const result = [Number(style.opacity), style.transform];
+            animation?.finish();
+            return result;
+        });
+        assert.equal(paused[1], "none");
+        if (motion === "reduce") assert.equal(paused[0], 1);
+        else assert(paused[0] > 0 && paused[0] < 1);
+        assert.equal(await panel.evaluate(el => getComputedStyle(el).opacity), "1");
+    }
+    await titlePage.close();
+    const audio = await browser.newPage({
+        viewport: { width: 558, height: 964 },
+    });
+    audio.setDefaultTimeout(2600);
+    await audio.goto(server.resolvedUrls.local[0]);
+    await audio.getByRole("button", { name: "Audio output" }).click();
+    const headset = audio.getByRole("button", { name: "Headset" });
+    await headset.click();
+    assert.equal(await headset.getAttribute("aria-pressed"), "true");
+    await audio
+        .getByRole("button", { name: "Mute Windows volume", exact: true })
+        .click();
+    await audio
+        .getByRole("button", { name: "Unmute Windows volume", exact: true })
+        .waitFor();
+    await audio.getByText("Advanced mixer", { exact: true }).click();
+    assert.equal(
+        await audio.getByRole("slider", { name: "Windows volume" }).count(),
+        1,
+    );
+    await audio.getByText("Session", { exact: true }).first().click();
+    await audio.getByLabel("Media sources").click();
+    await audio.getByText("Field recordings").click();
+    assert.equal(
+        await audio.getByLabel("Next", { exact: true }).isDisabled(),
+        true,
+    );
+    assert.equal(
+        await audio.locator(".song b").textContent(),
+        "Field recordings",
+    );
+    await audio.getByLabel("Media sources").click();
+    await audio.getByText("Follow Windows").click();
+    assert.equal(
+        await audio.getByLabel("Next", { exact: true }).isEnabled(),
+        true,
+    );
+    await audio.close();
+    const live = await browser.newPage();
+    live.setDefaultTimeout(2200);
+    live.on("pageerror", (e) => errors.push(e.message));
+    await live.addInitScript(() => {
+        window.isTauri = true;
+        let generation = 0;
+        const finish = [];
+        window.finishOldCommands = () => {
+            if (finish.length !== 3)
+                throw Error("Expected three pending commands");
+            finish.forEach((resolve) => resolve());
+        };
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow();
+                if (cmd === "gallery") {
+                    const total=args.all?101:0;
+                    return {album:"Northwind",total,status:null,
+                        photos:Array.from({length:Math.min(12,Math.max(0,total-args.offset))},(_,i)=>({
+                            id:String(1797188400000-args.offset-i),stamp:String(args.offset+i),folder:"Desktop"
+                        }))};
+                }
+                if (cmd === "preview") return "/landscape.png";
+                if (cmd === "viewer_bounds") { window.expanded=args.expanded; return; }
+                if (cmd === "session")
+                    return {
+                        generation: ++generation,
+                        controller: "Low",
+                        windows: [],
+                        foreground: null,
+                        demo: false,
+                    };
+                if (cmd === "mixer" && window.delayMixer)
+                    await new Promise((r) => (window.finishSnapshot = r));
+                if (cmd === "microphone" && window.delayMixer)
+                    return { id: "mic", muted: true };
+                if (cmd === "mixer")
+                    return {
+                        channels: [],
+                        microphone: { id: "mic", muted: false },
+                    };
+                if (cmd === "playback" && window.delayMixer) {
+                    if (args.request) {
+                        window.playbackRequest = args.request;
+                        return {
+                            title: "Paused track",
+                            session_id: "session-42",
+                            playing: false,
+                        };
+                    }
+                    await new Promise((r) => (window.finishPlayback = r));
+                }
+                if (cmd === "capture_display" || cmd === "launch" || cmd === "microphone" || args?.request) {
+                    await new Promise((resolve) => finish.push(resolve));
+                    if (cmd === "microphone") return { id: "mic", muted: true };
+                    return {
+                        title: "Stale track",
+                        session_id: "session-42",
+                        playing: false,
+                    };
+                }
+                if (cmd === "playback")
+                    return {
+                        title: "New track",
+                        artist: "Artist",
+                        session_id: "session-42",
+                        playing: true,
+                    };
+            },
+        };
+    });
+    await live.goto(server.resolvedUrls.local[0]);
+    await live.getByText("Controller battery low").waitFor();
+    await live.getByLabel("Play or pause").click();
+    const mic = live.getByLabel("Microphone", { exact: true });
+    await mic.click();
+    await live.getByRole("button", { name: "Screenshot" }).click();
+    await live.getByText("No screenshots yet").waitFor();
+    await live.getByText("All screenshots", {exact:true}).click();
+    await live.getByLabel("Open screenshot 1",{exact:true}).click();
+    await live.getByAltText("Full screenshot").waitFor();
+    assert.equal(await live.evaluate(()=>window.expanded),true);
+    await live.keyboard.press("PageUp");
+    await live.locator(".caption span").getByText("101 / 101",{exact:true}).waitFor();
+    await live.keyboard.press("PageDown");
+    await live.locator(".caption span").getByText("1 / 101",{exact:true}).waitFor();
+    await live.keyboard.press("Escape");
+    await live.waitForFunction(()=>window.expanded===false);
+    await live.getByRole("button", { name: "Capture this display" }).click();
+    await live.keyboard.press("Escape");
+    await live.evaluate(() => window.nativeShow());
+    await live.evaluate(() => window.finishOldCommands());
+    assert.deepEqual(
+        [
+            await live.locator(".song b").textContent(),
+            await mic.getAttribute("title"),
+        ],
+        ["New track", "Mute microphone"],
+    );
+    assert.equal(await live.locator("article.hidden").count(), 0);
+    await live.evaluate(() => (window.delayMixer = true));
+    await live.waitForFunction(() => !!window.finishSnapshot, null, {
+        timeout: 5000,
+    });
+    await mic.click();
+    await live.getByLabel("Play or pause").click();
+    assert.deepEqual(await live.evaluate(() => window.playbackRequest), [
+        "session-42",
+        "pause",
+    ]);
+    await live.evaluate(() => {
+        window.finishPlayback();
+        window.finishSnapshot();
+    });
+    assert.equal(await live.locator(".song b").textContent(), "Paused track");
+    assert.equal(await mic.getAttribute("title"), "Unmute microphone");
+    const steam = await browser.newPage();
+    steam.setDefaultTimeout(2400);
+    steam.on("pageerror", (e) => errors.push(e.message));
+    await steam.addInitScript(() => {
+        localStorage.setItem("profiles.v1", JSON.stringify({
+            active: "Test",
+            profiles: [{ name: "Test", side: "Left", scale: 100, accent: "#ffc038", quick: ["Game Bar"] }],
+        }));
+        window.isTauri = true;
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "navigation_sound") {
+                    (window.cues ??= []).push(args);
+                    return;
+                }
+                if (cmd === "change_access") {
+                    window.restartArgs = args;
+                    throw new Error("Consent declined");
+                }
+                if (cmd === "ready") return window.nativeShow(11);
+                if (cmd === "frame") window.frameToken = args.token;
+                if (cmd === "session" && window.noTarget)
+                    return { generation: 14, windows: [], foreground: null, demo: false };
+                if (cmd === "launch") throw new Error("Game Bar requires a target");
+                if (window.stalled && (cmd === "playback" || cmd === "mixer"))
+                    return new Promise(resolve => { window.stalled[cmd] = resolve; });
+                if (cmd === "session")
+                    return {
+                        generation: window.access ? window.opening : window.stalled ? 13 : 11,
+                        access: window.access,
+                        elevated: window.access?.kind === "return",
+                        controller: "Battery unavailable",
+                        foreground: "game",
+                        demo: false,
+                        steam: window.detected !== false,
+                        windows: [
+                            {
+                                id: "game",
+                                title: "Example",
+                                elevated: window.access?.kind === "elevate",
+                                pid: 2,
+                                process: "Example.exe",
+                            },
+                        ],
+                    };
+                if (cmd === "mixer")
+                    return {
+                        channels: [
+                            { id: "tv", pid: 2, percent: 54, muted: false },
+                            { id: "desk", pid: 2, percent: 41, muted: true },
+                            { id: "chat", pid: 3, percent: 32, muted: false },
+                        ],
+                        microphone: null,
+                    };
+                if (cmd === "change_volume") {
+                    window.volumeRequest = args;
+                    return args.change;
+                }
+                if (cmd === "act") window.sent = args;
+            },
+        };
+    });
+    await steam.goto(server.resolvedUrls.local[0]);
+    await steam.getByText("Steam Overlay", { exact: false }).first().waitFor();
+    await steam.getByLabel("Mute App volume", { exact: true }).click();
+    assert.deepEqual(await steam.evaluate(() => window.volumeRequest.ids), [
+        "desk",
+        "tv",
+    ]);
+    await steam.getByText("Apps", { exact: true }).first().click();
+    await steam.getByText("Advanced mixer", { exact: true }).click();
+    await steam.locator('[data-channel="desk"] .speaker').click();
+    assert.deepEqual(await steam.evaluate(() => window.volumeRequest.ids), [
+        "desk",
+    ]);
+    await steam.getByText("Session", { exact: true }).first().click();
+    await steam.keyboard.press("y");
+    assert.deepEqual(await steam.evaluate(() => window.sent), {
+        id: "game",
+        op: "steam",
+        token: 11,
+    });
+    await steam.evaluate(() => {
+        window.sent = null;
+        window.detected = false;
+        return window.nativeShow(12);
+    });
+    await steam.keyboard.press("y");
+    assert.equal(await steam.evaluate(() => window.sent), null);
+    assert.equal(await steam.locator(".store").count(), 0);
+
+    await steam.evaluate(() => {
+        window.stalled = {};
+        void window.nativeShow(13);
+    });
+    await steam.waitForFunction(() =>
+        window.stalled.mixer && window.stalled.playback && window.frameToken === 13,
+        null, { timeout: 2500 });
+    await steam.getByRole("button", { name: "Game Bar" }).click({ timeout: 2000 });
+    assert.deepEqual(await steam.evaluate(() => window.sent), {
+        id: "game", op: "gamebar", token: 13,
+    });
+    await steam.evaluate(() => {
+        window.stalled.mixer({ channels: [], microphone: null });
+        window.stalled.playback(null);
+        window.stalled = null;
+    });
+    await steam.evaluate(() => {
+        window.noTarget = true;
+        window.sent = null;
+        return window.nativeShow(14);
+    });
+    await steam.getByRole("button", { name: "Game Bar" }).click();
+    await steam.getByText("Choose a window before opening Game Bar").waitFor({ timeout: 1500 });
+    assert.equal(await steam.evaluate(() => window.sent), null);
+    await steam.evaluate(() => {
+        window.noTarget = false;
+        return window.nativeShow(15);
+    });
+    await steam.setViewportSize({ width: 558, height: 964 });
+    await steam.emulateMedia({ reducedMotion: "reduce" });
+    await steam.getByRole("button", { name: "System", exact: true }).click();
+    await steam.mouse.move(0, 0);
+    await steam.locator(".row").filter({ hasText: "XInput" }).waitFor();
+    if (process.env.GSO_PAD_SCREENSHOT)
+        await steam.screenshot({ path: process.env.GSO_PAD_SCREENSHOT });
+    assert.equal((await steam.locator(".battery").textContent()).trim(), "");
+    assert.equal(
+        await steam.locator(".battery").getAttribute("title"),
+        "Battery unavailable",
+    );
+    assert.match(
+        await steam.locator(".row").filter({ hasText: "XInput" }).textContent(),
+        /Battery unavailable/,
+    );
+    // Keep the same single channel on screen until the new snapshot arrives.
+    await steam.evaluate(async () => {
+        const api = window.__TAURI_INTERNALS__;
+        const original = api.invoke;
+        window.opening = 20;
+        api.invoke = async (cmd, args) => {
+            if (cmd === "session")
+                return { ...await original(cmd, args), generation: window.opening };
+            if (cmd === "mixer") {
+                if (window.delayRead)
+                    await new Promise(resolve => { window.resumeRead = resolve; });
+                return { channels: [{ id: "tv", pid: 2, percent: 54, muted: false }] };
+            }
+            if (cmd === "change_volume" && window.delayWrite) {
+                window.delayWrite = false;
+                return new Promise((resolve, reject) => {
+                    window.finishWrite = fail => fail ? reject("obsolete write") : resolve(args.change);
+                });
+            }
+            return original(cmd, args);
+        };
+        await window.nativeShow(window.opening);
+    });
+    const reopenLevel = steam.locator('.strip [data-channel="tv"] input');
+    const reopenSpeaker = steam.locator('.strip .speaker');
+    const setReopenedLevel = value => reopenLevel.evaluate((input, n) => {
+        input.value = String(n);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+    for (const scenario of ["volume", "mute", "failure"]) {
+        await steam.evaluate(() => { window.delayWrite = true; });
+        if (scenario === "mute") await reopenSpeaker.click();
+        else await setReopenedLevel(35);
+        await steam.evaluate(async () => {
+            window.nativeHidden();
+            window.delayRead = true;
+            await window.nativeShow(++window.opening);
+        });
+        if (scenario === "mute") await reopenSpeaker.click();
+        else await setReopenedLevel(81);
+        await steam.evaluate(fail => window.finishWrite(fail), scenario === "failure");
+        assert.equal(await reopenLevel.inputValue(), scenario === "mute" ? "54" : "81");
+        assert.equal(await reopenSpeaker.getAttribute("aria-label"), "Mute App volume");
+        assert.equal(await steam.getByText("obsolete write").count(), 0);
+        await steam.evaluate(async () => {
+            window.delayRead = false;
+            window.resumeRead();
+            await window.nativeShow(++window.opening);
+        });
+        assert.equal(await reopenLevel.inputValue(), "54");
+    }
+    // A write that never finishes must not suppress a fresh mixer snapshot.
+    await steam.evaluate(() => { window.delayWrite = true; });
+    await setReopenedLevel(29);
+    await steam.evaluate(() => window.nativeShow(++window.opening));
+    assert.equal(await reopenLevel.inputValue(), "54");
+    await steam.evaluate(() => window.finishWrite(false));
+    assert.equal(await reopenLevel.inputValue(), "54");
+    await steam.evaluate(()=>{window.cues=[];window.delayWrite=false;});
+    await setReopenedLevel(70);
+    await setReopenedLevel(75);
+    await setReopenedLevel(73);
+    await setReopenedLevel(73);
+    assert.deepEqual(await steam.evaluate(()=>window.cues.filter(x=>x.cue==="slider").map(x=>x.count)),[16,5,2]);
+    await steam.bringToFront();
+    const access = (kind, instance) => steam.evaluate(async ([kind, instance]) => {
+        window.access = {kind, instance, window: "game"};
+        await window.nativeShow(++window.opening);
+    }, [kind, instance]);
+    await access("elevate", "one");
+    await steam.getByText("Not now", {exact: true}).click();
+    await access("elevate", "one");
+    assert.equal(await steam.locator("dialog").isVisible(), false);
+    await access("elevate", "two");
+    await steam.getByRole("button", {name: "Restart as administrator"}).click();
+    await steam.waitForFunction(() => window.restartArgs?.id === "game");
+    await access("return", "two");
+    await steam.getByRole("button", {name: "Return to standard mode"}).click();
+    await steam.waitForFunction(() => window.restartArgs?.id === null);
+    await p.bringToFront();
+    await p.evaluate(() => localStorage.clear());
+    await p.reload();
+    await click("System");
+    await click("Appearance");
+    await click("Ice");
+    await click("Cancel");
+    assert.equal(await p.evaluate(() => localStorage.getItem("themes.v1")), null);
+    await click("Appearance");
+    await click("Mint");
+    await p.locator('[data-color="accent"]').click();
+    await click("Cancel");
+    await click("Apply");
+    await p.waitForFunction(() => localStorage.getItem("themes.v1"));
+    await p.reload();
+    await p.locator("article.themed").waitFor();
+    await key("F9");
+    await click("Confirm");
+    await p.locator("article.themed").waitFor({state:"detached"});
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("themes.v1")).length), 1);
+    assert.deepEqual(errors, []);
+    console.log(
+        "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
+    );
+} finally {
+    await browser.close();
+    await server.close();
+}
