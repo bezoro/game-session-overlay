@@ -547,7 +547,7 @@
         }
     }
     let mixerRead = -1, mediaRead = -1;
-    async function refresh() {
+    async function refresh(scope: 'all' | 'windows' = 'all') {
         if (loading || hidden || session.demo) return;
         loading = true;
         const e = epoch,
@@ -576,6 +576,7 @@
                 popup.close();
                 notify("Window no longer available");
             }
+            if (scope === 'windows') return;
             // Only window discovery gates opening. Bound each optional read
             // independently so a stalled provider cannot block navigation.
             if (page === "Audio output" || page === "Advanced mixer" || page === "Edit profile")
@@ -1376,8 +1377,9 @@
         } else show();
         const interval = setInterval(() => {
             time();
-            if (native && document.hasFocus() && !writing.size && !popup.open)
-                refresh();
+            // A stream can end while the panel stays visible on another display.
+            if (native && !writing.size && !popup.open)
+                void refresh(document.hasFocus() ? 'all' : 'windows');
         }, 3000);
         return () => {
             stopPressure();

@@ -424,7 +424,20 @@ try {
     await titlePage.evaluate(() => {window.gameId = "2"; return window.nativeShow(3, true);});
     assert.match(await art(), /game=2/);
     assert.equal(await titlePage.evaluate(() => window.artReads), 2);
-    await titlePage.evaluate(() => { window.gameId = null; return window.nativeShow(4); });
+    // A stream ends while the panel remains visible without keyboard focus.
+    await titlePage.evaluate(() => {
+        document.hasFocus = () => false;
+        window.dispatchEvent(new Event("blur"));
+        window.gameId = null;
+    });
+    await titlePage.getByText("Choose a window", {exact:true}).waitFor({timeout:6500});
+    assert.equal(await art(), "");
+    assert.equal(await titlePage.getByText("Steam Overlay", {exact:true}).count(), 0);
+    await titlePage.evaluate(() => {
+        delete document.hasFocus;
+        window.dispatchEvent(new Event("focus"));
+        return window.nativeShow(4);
+    });
     await titlePage.getByText("Volume mixer", {exact:true}).waitFor({timeout:2500});
     for (const height of [684, 964, 1026, 1368, 2052]) {
         await titlePage.setViewportSize({width:Math.round(height * 55 / 95),height});
