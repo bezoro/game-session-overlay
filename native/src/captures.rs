@@ -41,40 +41,14 @@ fn list(dir: &std::path::Path) -> Result<Vec<String>, String> {
         }
     }
     ids.sort_unstable_by(|a, b| b.cmp(a));
-    ids.truncate(96);
     Ok(ids)
 }
 
-#[tauri::command]
-pub async fn gallery(window: WebviewWindow) -> Result<(Vec<String>, Option<&'static str>), String> {
-    let dir = folder(&window)?;
-    tauri::async_runtime::spawn_blocking(move || Ok((list(&dir)?, *RESULT.lock().unwrap())))
-        .await
-        .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-pub async fn preview(window: WebviewWindow, id: String) -> Result<String, String> {
-    if !valid_id(&id) {
-        return Err("Invalid capture.".into());
-    }
-    let path = folder(&window)?.join(format!("gso-{id}.png"));
-    tauri::async_runtime::spawn_blocking(move || {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        let bytes = thumbnail(std::io::BufReader::new(file))?;
-        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
+pub mod library;
+use library::{album_on, pin_folder};
 
 // Decode one row at a time so a 4K original never crosses the WebView bridge.
-fn thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec<u8>, String> {
+fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result<Vec<u8>, String> {
     let mut reader = png::Decoder::new(input)
         .read_info()
         .map_err(|e| e.to_string())?;
@@ -89,7 +63,7 @@ fn thumbnail(input: impl std::io::BufRead + std::io::Seek) -> Result<Vec<u8>, St
     {
         return Err("Unsupported screenshot".into());
     }
-    let step = w.max(h).div_ceil(1280);
+    let step = w.max(h).div_ceil(limit);
     let mut pixels = Vec::new();
     for y in 0..h {
         let row = reader
@@ -176,6 +150,7 @@ impl Request {
         }
         let r = self.bounds;
         let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let album = album_on(self.target, self.monitor);
         let pixels = read_pixels(r, w, h)?;
         if !self.ready(token) {
             return Err("Session changed".into());
@@ -184,11 +159,37 @@ impl Request {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis();
+        let album = if album_on(self.target, self.monitor) == album {
+            album
+        } else {
+            None
+        };
+        let name = album.as_deref().unwrap_or("Desktop");
+        let dir = self.dir.join(name);
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let temp = self.dir.join(format!("gso-{id}.tmp"));
+        let _root = pin_folder(&self.dir)?;
+        if let Err(e) = fs::create_dir(&dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e.to_string());
+            }
+        }
+        let _folder = pin_folder(&dir)?;
+        let temp = dir.join(format!("gso-{id}.tmp"));
         let file = fs::File::create_new(&temp).map_err(|e| e.to_string())?;
         let result = encode(file, w as u32, h as u32, &pixels).and_then(|_| {
-            fs::rename(&temp, self.dir.join(format!("gso-{id}.png"))).map_err(|e| e.to_string())
+            let final_path = dir.join(format!("gso-{id}.png"));
+            use std::os::windows::ffi::OsStrExt;
+            let wide = |p: &PathBuf| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+            if unsafe {
+                windows_sys::Win32::Storage::FileSystem::MoveFileW(
+                    wide(&temp).as_ptr(),
+                    wide(&final_path).as_ptr(),
+                )
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            Ok(())
         });
         if result.is_err() {
             let _ = fs::remove_file(temp);
@@ -308,7 +309,7 @@ mod tests {
         let mut png = Vec::new();
         let pixels = [255, 30, 15].repeat(2561 * 3);
         encode(&mut png, 2561, 3, &pixels).unwrap();
-        let small = thumbnail(std::io::Cursor::new(png)).unwrap();
+        let small = thumbnail(std::io::Cursor::new(png), 1280).unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(small))
             .read_info()
             .unwrap();
@@ -317,6 +318,6 @@ mod tests {
             reader.next_row().unwrap().unwrap().data(),
             [255, 30, 15].repeat(854)
         );
-        assert!(thumbnail(std::io::Cursor::new([0; 10])).is_err());
+        assert!(thumbnail(std::io::Cursor::new([0; 10]), 1280).is_err());
     }
 }

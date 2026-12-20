@@ -65,7 +65,7 @@ Add a temporary pointer mode to Session for launchers, menus and dialogs that re
 
 ### Screenshot gallery by game
 
-Current baseline: [capture](src/captures.rs) saves full-display PNGs in `Pictures/Game Session Overlay`. The [viewer](web/src/Gallery.svelte) previews the latest 96. Older files remain on disk. The following features are planned.
+The preview saves 4K-capable PNGs under Pictures / Game Session Overlay. A verified game window on the captured monitor gets a readable album with a stable executable-path suffix. Other targets use Desktop. The gallery includes existing flat files without moving them. It requests 12 thumbnails per page, supports full-display viewing and rechecks file identity before using the Windows Recycle Bin. The live disposable-file test verified cancellation, file disappearance and a Recycle Bin count increase. Tests cover an empty album, two games with the same name, 101 images and a file replaced after selection. Physical and in-game validation remains pending.
 
 - [ ] **Save by game.** At capture time associate the selected display with the game actually shown there. Use a stable game identity and a safe, readable folder such as `Pictures/Game Session Overlay/Monster Hunter Wilds/`. Keep title changes from splitting a library and distinguish games with identical names. Use `Desktop/` for unattributed captures. A launcher or a game on another monitor must not claim a desktop capture.
 - [ ] **Open in context.** Keep Capture this display easy to reach in Session → Screenshot. Show recent thumbnails and a count for the current game. Default to that game only, with an explicit All screenshots option. Without a game, default to All screenshots. Keep an empty game gallery empty and offer a way to switch views.

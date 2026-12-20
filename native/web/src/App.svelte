@@ -573,7 +573,8 @@
         document.documentElement.classList.toggle("padCursor", hide);
         if (native) invoke("controller_cursor", { hide }).catch(notify);
     });
-    let openingToken = 0;
+    let openingToken = $state(0);
+    let gallery = $state<ReturnType<typeof Gallery>>();
     let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
     async function toggleDismiss() {
         const enabled = !dismissOutside;
@@ -709,6 +710,7 @@
         focusFirst();
     }
     async function back(depth = trail.length - 1) {
+        if (!popup.open && gallery?.handleKey("Escape")) return;
         if (popup.open) {
             popup.close();
             return;
@@ -1024,6 +1026,7 @@
                 );
             return;
         }
+        if (gallery?.handleKey(key)) return;
         if (key === "Escape") {
             back();
             return;
@@ -1502,7 +1505,7 @@
                     {/if}
                 {:else if page === "Screenshots"}
                     {#if !hidden}
-                        <Gallery demo={session.demo} capture={() => launch("Screenshot")} />
+                        <Gallery bind:this={gallery} token={openingToken} right={profile.side === "Right"} {ask} demo={session.demo} capture={() => launch("Screenshot")} />
                     {/if}
                 {:else if page === "Media sources"}
                     <h2>Media sources</h2>

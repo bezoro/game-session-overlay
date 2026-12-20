@@ -76,6 +76,20 @@ try {
     assert.match(await p.locator(".caption").textContent(), /2 \/ 2/);
     await click("Newer");
     assert.match(await p.locator(".caption").textContent(), /1 \/ 2/);
+    await click("All screenshots");
+    await click("Open screenshot 1");
+    await p.getByAltText("Full screenshot").waitFor();
+    await key("PageDown");
+    assert.match(await p.locator(".caption").textContent(), /2 \/ 2/);
+    await key("PageUp");
+    await key("Escape");
+    assert.equal(await p.locator(":focus").getAttribute("aria-label"),"Open screenshot 1");
+    await click("Move to Recycle Bin");
+    await click("Cancel");
+    assert.equal(await p.locator(".photos button").count(),2);
+    await click("Move to Recycle Bin");
+    await click("Confirm");
+    await p.waitForFunction(()=>document.querySelectorAll(".photos button").length===1);
     await p.keyboard.press("Escape");
     await click("Mute Game volume");
     assert.equal(
@@ -509,6 +523,15 @@ try {
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
                 if (cmd === "ready") return window.nativeShow();
+                if (cmd === "gallery") {
+                    const total=args.all?101:0;
+                    return {album:"Northwind",total,status:null,
+                        photos:Array.from({length:Math.min(12,Math.max(0,total-args.offset))},(_,i)=>({
+                            id:String(1797188400000-args.offset-i),stamp:String(args.offset+i),folder:"Desktop"
+                        }))};
+                }
+                if (cmd === "preview") return "/landscape.png";
+                if (cmd === "viewer_bounds") { window.expanded=args.expanded; return; }
                 if (cmd === "session")
                     return {
                         generation: ++generation,
@@ -562,6 +585,17 @@ try {
     const mic = live.getByLabel("Microphone", { exact: true });
     await mic.click();
     await live.getByRole("button", { name: "Screenshot" }).click();
+    await live.getByText("No screenshots yet").waitFor();
+    await live.getByText("All screenshots", {exact:true}).click();
+    await live.getByLabel("Open screenshot 1",{exact:true}).click();
+    await live.getByAltText("Full screenshot").waitFor();
+    assert.equal(await live.evaluate(()=>window.expanded),true);
+    await live.keyboard.press("PageUp");
+    await live.locator(".caption span").getByText("101 / 101",{exact:true}).waitFor();
+    await live.keyboard.press("PageDown");
+    await live.locator(".caption span").getByText("1 / 101",{exact:true}).waitFor();
+    await live.keyboard.press("Escape");
+    await live.waitForFunction(()=>window.expanded===false);
     await live.getByRole("button", { name: "Capture this display" }).click();
     await live.keyboard.press("Escape");
     await live.evaluate(() => window.nativeShow());
