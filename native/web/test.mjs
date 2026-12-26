@@ -777,12 +777,41 @@ try {
                     window.volumeRequest = args;
                     return args.change;
                 }
+                if (cmd === "act" && args.op === "close")
+                    return new Promise((resolve, reject) => {
+                        window.finishClose = fail => {
+                            window.finishClose = null;
+                            if (fail) reject(new Error("obsolete close"));
+                            else resolve();
+                        };
+                    });
                 if (cmd === "act") window.sent = args;
             },
         };
     });
     await steam.goto(server.resolvedUrls.local[0]);
     await steam.getByText("Steam Overlay", { exact: false }).first().waitFor();
+    await steam.setViewportSize({ width: 558, height: 964 });
+    await steam.emulateMedia({ reducedMotion: "reduce" });
+    for (const fail of [false, true]) {
+        await steam.keyboard.press("x");
+        await steam.getByRole("button", { name: "Close window…" }).click();
+        await steam.getByRole("button", { name: "Confirm" }).click();
+        await steam.waitForFunction(() => !!window.finishClose);
+        await steam.evaluate(async () => {
+            window.nativeHidden();
+            await window.nativeShow(11);
+        });
+        await steam.keyboard.press("x");
+        const close = steam.getByRole("button", { name: "Close window…" });
+        await close.waitFor();
+        await steam.evaluate(reject => window.finishClose(reject), fail);
+        if (process.env.GSO_ACTION_SHOT && !fail)
+            await steam.screenshot({ path: process.env.GSO_ACTION_SHOT });
+        assert.equal(await close.count(), 1, "Late close must preserve the new route");
+        assert.equal(await steam.getByText(/obsolete close|Window request sent/).count(), 0);
+        await steam.keyboard.press("Escape");
+    }
     await steam.getByLabel("Mute App volume", { exact: true }).click();
     assert.deepEqual(await steam.evaluate(() => window.volumeRequest.ids), [
         "desk",

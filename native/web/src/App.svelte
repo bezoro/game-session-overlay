@@ -769,8 +769,9 @@
             next === "Advanced mixer"
         ) {
             if (!session.demo && !writing.size && !changingOutput) playbackDevices = null;
+            const started = epoch;
             void readDevices().then(() => {
-                if (page === next && !main.contains(document.activeElement))
+                if (started === epoch && page === next && !main.contains(document.activeElement))
                     focusFirst();
             });
         }
@@ -801,6 +802,7 @@
         main.scrollTop = prev.scroll;
     }
     async function act(t: Target, op: Operation) {
+        const started = epoch;
         try {
             if (session.demo) {
                 if (op === "bring") notify("Move to this display · Demo");
@@ -823,6 +825,7 @@
                 }
             } else {
                 await desktop.act(t.id, op, session.generation);
+                if (started !== epoch) return;
                 if (["focus", "park", "steam", "gamebar", "maximize", "restore"].includes(op))
                     return;
                 notify(
@@ -831,10 +834,11 @@
                         : "Window request sent",
                 );
             }
-            if (op === "close") changeTab(tab);
+            if (op === "close" && page === "Window options" && selected === t.id)
+                changeTab(tab);
             await refresh();
         } catch (e) {
-            notify(e);
+            if (started === epoch) notify(e);
         }
     }
     let audioRevision = 0;
