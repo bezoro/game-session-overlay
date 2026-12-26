@@ -28,6 +28,8 @@ Record blocked hardware checks and continue independent work. Verify accessibili
 
 [Chrome regression tests](web/test.mjs) against the production frontend with simulated native responses reproduced 35% replacing 81% on the previous build. The fixed build preserved 81%, ignored stale mute and error results, and accepted a fresh mixer snapshot while an old write was still pending.
 
+- [x] [Navigate while writing Windows volume](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r5060095669). With a simulated pending Windows write, Audio output to Advanced mixer used to restore 35% after 81% was confirmed. The fixed browser test retains 81%, retains mute across the same transition and accepts a subsequent external change to 62%.
+
 ### Next live session
 
 On `d48b175`, exiting Monster Hunter Wilds over Apollo triggered a delayed Steam Big Picture activation during cloud sync. Guide focus returned to the panel, confirmed by the user and the foreground window. A separate forced activation exercised automatic dismissal after a queue conflict. Retest Playnite separately. The user confirmed Game Bar opens. Its visibility over Apollo and the recipient of a shortcut during a focus change remain separate checks.

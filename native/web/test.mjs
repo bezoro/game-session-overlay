@@ -502,6 +502,69 @@ try {
         assert.equal(await panel.evaluate(el => getComputedStyle(el).opacity), "1");
     }
     await titlePage.close();
+    // Navigating between output pages must not start a stale read mid-write.
+    const devices = await browser.newPage({
+        viewport: { width: 558, height: 964 },
+        reducedMotion: "reduce",
+    });
+    devices.setDefaultTimeout(2600);
+    devices.on("pageerror", e => errors.push(e.message));
+    await devices.addInitScript(() => {
+        window.isTauri = true;
+        const master = window.masterDevice = { id: "tv", pid: 0, percent: 35, muted: false };
+        window.__TAURI_INTERNALS__ = {
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow(1);
+                if (cmd === "session") return { generation: 1, windows: [], demo: false };
+                if (cmd === "mixer") return { channels: [], microphone: null };
+                if (cmd === "playback_devices") {
+                    const snapshot = {
+                        devices: [{ id: "tv", name: "TV" }],
+                        defaults: { game: "tv", media: "tv" },
+                        master: { ...master },
+                    };
+                    if (window.finishMasterWrite)
+                        await new Promise(resolve => { window.releaseSnapshot = resolve; });
+                    return snapshot;
+                }
+                if (cmd === "change_master") {
+                    await new Promise(resolve => { window.finishMasterWrite = resolve; });
+                    window.finishMasterWrite = null;
+                    return { ...Object.assign(master, args.change) };
+                }
+                return null;
+            },
+        };
+    });
+    await devices.goto(server.resolvedUrls.local[0]);
+    const windowsVolume = devices.getByRole("slider", {name: "Windows volume"});
+    for (const action of ["volume", "mute"]) {
+        await devices.getByRole("button", {name: "Audio output"}).first().click();
+        if (action === "volume") {
+            await windowsVolume.evaluate(input => {
+                input.value = "81";
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+        } else {
+            await devices.getByRole("button", {name: "Mute Windows volume", exact: true}).click();
+        }
+        await devices.waitForFunction(() => !!window.finishMasterWrite);
+        await devices.getByText("Advanced mixer", {exact: true}).click();
+        await devices.evaluate(() => window.finishMasterWrite());
+        await devices.evaluate(() => window.releaseSnapshot?.());
+        await windowsVolume.waitFor();
+        if (process.env.GSO_MIXER_SHOT && action === "volume")
+            await devices.screenshot({path: process.env.GSO_MIXER_SHOT});
+        assert.equal(await windowsVolume.inputValue(), "81");
+        if (action === "mute")
+            await devices.getByRole("button", {name: "Unmute Windows volume"}).waitFor();
+        await devices.getByText("Session", {exact:true}).first().click();
+    }
+    // The next fresh read still observes changes made outside the overlay.
+    await devices.evaluate(() => { window.masterDevice.percent = 62; });
+    await devices.getByRole("button", {name: "Audio output"}).first().click();
+    assert.equal(await windowsVolume.inputValue(), "62");
+    await devices.close();
     const audio = await browser.newPage({
         viewport: { width: 558, height: 964 },
     });

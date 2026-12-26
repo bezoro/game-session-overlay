@@ -483,6 +483,9 @@
     }
     let requestIndex = 0;
     async function readDevices() {
+        // A snapshot started mid-write can outlive the write and carry its
+        // revision. Keep the live slider until Windows confirms the change.
+        if (writing.size || changingOutput) return;
         const request = ++requestIndex;
         const started = epoch,
             revision = audioRevision;
@@ -581,7 +584,7 @@
             // independently so a stalled provider cannot block navigation.
             if (page === "Audio output" || page === "Advanced mixer" || page === "Edit profile")
                 void readDevices();
-            if (mixerRead !== e) {
+            if (mixerRead !== e && !writing.size && !changingOutput) {
                 mixerRead = e;
                 void desktop.mixer().then(data => {
                     if (e === epoch && revision === audioRevision && !writing.size)
@@ -668,6 +671,7 @@
         // Detached writes must not block this opening's mixer snapshots.
         pending.clear();
         writing.clear();
+        if (!session.demo) playbackDevices = null;
         loading = false;
         picker = false;
         popup?.close();
@@ -764,7 +768,7 @@
             next === "Audio output" ||
             next === "Advanced mixer"
         ) {
-            if (!session.demo) playbackDevices = null;
+            if (!session.demo && !writing.size && !changingOutput) playbackDevices = null;
             void readDevices().then(() => {
                 if (page === next && !main.contains(document.activeElement))
                     focusFirst();
