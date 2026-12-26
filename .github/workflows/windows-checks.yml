@@ -12,6 +12,10 @@ on:
         type: choice
         options: [validate, testing]
         default: validate
+      upload_package:
+        description: Keep the full package for download after validation (validate only)
+        type: boolean
+        default: false
       notes:
         description: Preview notes shown in the updater (optional)
         type: string
@@ -210,12 +214,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Stage the validated release for publication
+        id: stage_release
+        if: ${{ steps.identity.outputs.release_required == 'true' && (github.event_name == 'push' || inputs.channel == 'testing') }}
+        run: ./scripts/transfer-velopack-package.ps1 -ReleasePath artifacts/velopack -UploadPath artifacts/transport
+
       - name: Upload Windows package
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (steps.identity.outputs.release_required == 'true' || inputs.channel == 'validate') }}
+        if: ${{ steps.stage_release.outcome == 'success' || (inputs.channel == 'validate' && inputs.upload_package) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-package
-          path: artifacts/velopack/
+          path: ${{ inputs.channel == 'validate' && 'artifacts/velopack/' || 'artifacts/transport/' }}
           if-no-files-found: error
           retention-days: 14
 
@@ -268,6 +277,9 @@ jobs:
         with:
           name: windows-package
           path: artifacts/release
+
+      - name: Restore the validated full package
+        run: ./scripts/transfer-velopack-package.ps1 -ReleasePath artifacts/release
 
       - name: Publish with the official Velopack CLI
         id: publish
