@@ -170,9 +170,23 @@ try {
     await key("Escape");
     await p.getByRole("button", {name:/Display details/}).click();
     await p.getByText("120 Hz").waitFor();
+    await click("Turn HDR off");
+    await click("Cancel");
+    await click("Turn HDR off");
+    await click("Try change");
+    assert.equal(await p.locator(":focus").innerText(), "Revert");
+    await key("Enter");
+    await p.getByText("Previous HDR setting restored.").waitFor();
+    await click("Turn HDR off");
+    await click("Try change");
+    await key("ArrowRight");
+    await key("Enter");
+    await p.getByText("HDR setting kept.").waitFor();
+    await p.getByRole("button", { name: "Turn HDR on" }).waitFor();
     await p.getByRole("button",{name:/Desktop/}).first().click();
     await p.getByText("59.94 Hz").waitFor();
     await p.getByText("Unsupported").waitFor();
+    assert.equal(await p.getByRole("button", { name: /Turn HDR/ }).count(), 0);
     await key("Escape");
     await p.getByRole("button", { name: /Guide display/ }).click();
     await click("Follow game");
@@ -948,6 +962,45 @@ try {
     await setReopenedLevel(73);
     assert.deepEqual(await steam.evaluate(()=>window.cues.filter(x=>x.cue==="slider").map(x=>x.count)),[16,5,2]);
     await steam.bringToFront();
+    // Match the Tauri channel contract without touching any real display.
+    await steam.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        const previous = api.invoke;
+        window.hdrAnswers = [];
+        api.transformCallback = callback => {
+            window.hdrReady = callback;
+            return 123;
+        };
+        api.invoke = async (cmd, args) => {
+            if (cmd === "display_details") return [{
+                id: "tv", route: "tv-path", host: true, name: "TV · 3840×2160",
+                hz: 120, hdr: "Off", writable: true,
+            }];
+            if (cmd === "preview_hdr") {
+                window.hdrStart = [args.token, args.route, args.enabled];
+                return new Promise(resolve => {
+                    window.hdrDone = resolve;
+                    window.hdrReady({ index: 0, message: 15 });
+                });
+            }
+            if (cmd === "answer_hdr") {
+                window.hdrAnswers.push(args);
+                window.hdrDone(args.keep);
+                return;
+            }
+            return previous(cmd, args);
+        };
+    });
+    await steam.getByRole("button", { name: "System", exact: true }).click();
+    await steam.getByRole("button", { name: /Display details/ }).click();
+    await steam.getByRole("button", { name: "Turn HDR on" }).click();
+    await steam.getByRole("button", { name: "Try change" }).click();
+    await steam.getByText("Keep HDR on?").waitFor();
+    const hdrToken = await steam.evaluate(() => window.opening);
+    assert.deepEqual(await steam.evaluate(() => window.hdrStart), [hdrToken, "tv-path", true]);
+    await steam.keyboard.press("Escape");
+    await steam.waitForFunction(() => window.hdrAnswers.length === 1);
+    assert.deepEqual(await steam.evaluate(() => window.hdrAnswers), [{ token: hdrToken, request: 123, keep: false }]);
     const access = (kind, instance) => steam.evaluate(async ([kind, instance]) => {
         window.access = {kind, instance, window: "game"};
         await window.nativeShow(++window.opening);

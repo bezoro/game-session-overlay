@@ -1727,7 +1727,7 @@
                         <Headphones />Windows sound settings<ChevronRight />
                     </button>
                 {:else if page === "Display details"}
-                    {#if !hidden}<DisplayDetails demo={session.demo} />{/if}
+                    {#if !hidden}<DisplayDetails demo={session.demo} token={openingToken} {ask} />{/if}
                 {:else if page === "Guide display"}
                     <h2>Guide display</h2>
                     <p>

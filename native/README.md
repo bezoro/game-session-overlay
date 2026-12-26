@@ -2,7 +2,7 @@
 
 Use PowerShell 7 and the repository SDK for versioned development builds. After building the web assets, run `./build-dev.ps1` for each commit. System → About and Windows product metadata use the same GitVersion core and short commit. Plain Cargo builds without a version stamp show an unversioned build.
 
-Follow the [prioritized roadmap](PARITY.md#next-milestones), including [Mouse Mode](PARITY.md#mouse-mode) and the [planned gallery](PARITY.md#screenshot-gallery-by-game). See the [WPF reference checks](PARITY.md#wpf-reference-checks) for coverage and TV tests.
+Follow the [prioritized roadmap](PARITY.md#next-milestones), including [Mouse Mode](PARITY.md#mouse-mode) and the [gallery](PARITY.md#screenshot-gallery-by-game). See the [WPF reference checks](PARITY.md#wpf-reference-checks) for coverage and TV tests.
 
 This work-in-progress host runs alongside the WPF project. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
 
@@ -23,7 +23,7 @@ The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing dire
 
 Omit --demo to use real Windows applications, audio and playback. Window actions and volume changes then affect the desktop. Ctrl+Alt+F10 toggles visibility and Ctrl+Alt+F11 exits. Use --guide only when another overlay does not own the controller shortcut. The --verify flag cycles visibility and records timing beside the executable. Pair it with --demo for UI verification.
 
-Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens Windows screen clipping. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
+Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
 Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes. The WPF application remains separate.
 
 Use --startup --guide to start hidden and open on Guide release. Add --diagnostics to append controller availability, focus and timing events to session.log beside the executable without cycling visibility.
@@ -64,7 +64,7 @@ Select the cover in Session to view Windows media sessions. Choose a player to k
 
 ### Screenshots
 
-Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to see the result and browse the latest 96 captures. Older files stay on disk. WPF history is unchanged. Protected content and exclusive fullscreen applications may produce blank images.
+Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to browse the current game or All screenshots, twelve per page. Captures without a verified game on the selected display use the Desktop album. Deleting an image requires confirmation and uses the Recycle Bin. WPF history is unchanged. Protected content and exclusive fullscreen applications may produce blank images.
 
 ### Controller keyboard and battery
 
@@ -85,6 +85,12 @@ System → Controller shortcuts stores the activation button and face button lay
 Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location. The WPF scheduled task is managed separately.
 
 On a monitor change, the host verifies physical bounds before showing the panel and again when applying the profile side. Diagnostics report the detected screen and actual panel rectangle.
+
+### Windows HDR
+
+Open **System → Display details** and select the display. Check its resolution and refresh rate. Choose **Turn HDR on** or **Turn HDR off** and **Try change**. If the new image looks right, select **Keep** within 15 seconds. Revert is focused by default. Back, hiding the panel or the native deadline cancels the trial. A normal exit waits for recovery.
+
+The control needs an unambiguous active display path, Windows HDR support and a confirmed current setting. Mirrored displays and mismatched or restricted status stay read-only. The overlay never retries on a different display. If a display disappears or recovery cannot be confirmed, check **Windows Settings → System → Display → HDR** after reconnecting. Profiles do not change HDR.
 
 ### Outside clicks
 

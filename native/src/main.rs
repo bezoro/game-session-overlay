@@ -1047,6 +1047,8 @@ fn main() {
             guide_display,
             displays,
             display_details,
+            display::hdr::preview::preview_hdr,
+            display::hdr::preview::answer_hdr,
             controller_cursor,
             frame,
             conceal,
@@ -1072,8 +1074,15 @@ fn main() {
             desktop::launch,
             desktop::set_side
         ])
-        .run(tauri::generate_context!())
-        .expect("Tauri runtime");
+        .build(tauri::generate_context!())
+        .expect("Tauri runtime")
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if display::hdr::preview::defer_exit(code) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[test]

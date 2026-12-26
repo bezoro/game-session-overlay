@@ -1,3 +1,4 @@
+pub mod preview;
 use super::*;
 use serde::Serialize;
 use windows_sys::Win32::Devices::Display::*;
@@ -14,7 +15,9 @@ struct ColorInfo {
     active_mode: i32,
 }
 const GET_ADVANCED_COLOR_INFO_2: i32 = 15;
+const LIMITED_BY_POLICY: u32 = 1 << 3;
 const HDR_SUPPORTED: u32 = 1 << 4;
+const HDR_USER_ENABLED: u32 = 1 << 5;
 const HDR_MODE: i32 = 2;
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -41,6 +44,12 @@ pub struct Screen {
     host: bool,
     hz: Option<f64>,
     hdr: State,
+    route: Option<String>,
+    #[serde(skip)]
+    target: Option<DISPLAYCONFIG_PATH_TARGET_INFO>,
+    #[serde(skip)]
+    preference: Option<bool>,
+    writable: bool,
 }
 
 fn header<T>(kind: i32, t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -82,9 +91,40 @@ fn paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
     Vec::new()
 }
 
+// Reject cloned sources, inactive targets and routes that cannot be
+// identified unambiguously. An interface path alone can survive a replug.
+fn route_for(
+    id: &str,
+    path: &DISPLAYCONFIG_PATH_INFO,
+    paths: &[DISPLAYCONFIG_PATH_INFO],
+    flags: u32,
+) -> Option<String> {
+    let source = |p: &DISPLAYCONFIG_PATH_INFO| {
+        let s = p.sourceInfo;
+        (s.adapterId.HighPart, s.adapterId.LowPart, s.id)
+    };
+    let target = |p: &DISPLAYCONFIG_PATH_INFO| {
+        let t = p.targetInfo;
+        (t.adapterId.HighPart, t.adapterId.LowPart, t.id)
+    };
+    if id.is_empty()
+        || path.targetInfo.targetAvailable == 0
+        || flags & (HDR_SUPPORTED | LIMITED_BY_POLICY) != HDR_SUPPORTED
+        || paths
+            .iter()
+            .filter(|p| source(p) == source(path) || target(p) == target(path))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    Some(format!("{id}:{:?}:{:?}", source(path), target(path)))
+}
+
 pub fn snapshot(host: usize) -> Vec<Screen> {
-    let targets: Vec<_> = paths()
-        .into_iter()
+    let paths = paths();
+    let targets: Vec<_> = paths
+        .iter()
         .filter_map(|p| {
             let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
                 header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
@@ -96,7 +136,7 @@ pub fn snapshot(host: usize) -> Vec<Screen> {
             if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } != 0 {
                 return None;
             }
-            Some((text(&name.monitorDevicePath), p.targetInfo))
+            Some((text(&name.monitorDevicePath), p))
         })
         .collect();
     connected()
@@ -108,16 +148,21 @@ pub fn snapshot(host: usize) -> Vec<Screen> {
                 host: display.handle == host,
                 hz: None,
                 hdr: State::Unknown,
+                route: None,
+                target: None,
+                preference: None,
+                writable: false,
             };
             let mut matches = targets
                 .iter()
                 .filter(|(id, _)| id.eq_ignore_ascii_case(&screen.id));
-            let Some((_, t)) = matches.next() else {
+            let Some((_, path)) = matches.next() else {
                 return screen;
             };
             if matches.next().is_some() {
                 return screen;
             }
+            let t = &path.targetInfo;
             let hz = t.refreshRate;
             if hz.Denominator > 0 && hz.Numerator > 0 {
                 screen.hz = Some(hz.Numerator as f64 / hz.Denominator as f64)
@@ -127,7 +172,14 @@ pub fn snapshot(host: usize) -> Vec<Screen> {
                 ..Default::default()
             };
             if unsafe { DisplayConfigGetDeviceInfo(&mut info.header) } == 0 {
-                screen.hdr = state(info.flags, info.active_mode)
+                screen.hdr = state(info.flags, info.active_mode);
+                if let Some(route) = route_for(&screen.id, path, &paths, info.flags) {
+                    screen.route = Some(route);
+                    screen.target = Some(*t);
+                    let enabled = info.flags & HDR_USER_ENABLED != 0;
+                    screen.preference = Some(enabled);
+                    screen.writable = screen.confirmed(enabled);
+                }
             }
             screen
         })
@@ -151,7 +203,30 @@ fn live_display_details() {
     let screens = snapshot(monitors[0].handle);
     assert_eq!(screens.iter().filter(|s| s.host).count(), 1);
     for screen in screens {
-        eprintln!("HDR {:?}, refresh rate {:?}", screen.hdr, screen.hz);
+        eprintln!(
+            "HDR {:?}, refresh rate {:?}, switch available: {}",
+            screen.hdr, screen.hz, screen.writable
+        );
         assert!(screen.hz.is_some())
     }
+}
+
+#[test]
+fn hdr_routes_reject_clones_missing_devices_and_policy_blocks() {
+    let mut tv = DISPLAYCONFIG_PATH_INFO::default();
+    tv.targetInfo.targetAvailable = 1;
+    let key = route_for("TV", &tv, &[tv], HDR_SUPPORTED).unwrap();
+    let mut desk = tv;
+    desk.targetInfo.id += 1;
+    assert!(route_for("TV", &tv, &[tv, desk], HDR_SUPPORTED).is_none());
+    desk.sourceInfo.id += 1;
+    assert_eq!(
+        route_for("TV", &tv, &[desk, tv], HDR_SUPPORTED),
+        Some(key.clone())
+    );
+    assert_ne!(route_for("TV", &desk, &[desk], HDR_SUPPORTED), Some(key));
+    assert!(route_for("TV", &tv, &[tv], HDR_SUPPORTED | LIMITED_BY_POLICY).is_none());
+    assert!(route_for("TV", &tv, &[tv], 0).is_none());
+    tv.targetInfo.targetAvailable = 0;
+    assert!(route_for("TV", &tv, &[tv], HDR_SUPPORTED).is_none());
 }

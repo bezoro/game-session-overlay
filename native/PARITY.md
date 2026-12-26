@@ -80,7 +80,7 @@ The preview saves 4K-capable PNGs under Pictures / Game Session Overlay. A verif
 
 ### Windows HDR per display
 
-Read-only discovery is available in System → Display details. The local 60 Hz display reported Unsupported. Start with read-only discovery and test the physical and virtual displays before enabling changes. Keep the feature independent of Apollo.
+System → Display details offers a manual HDR trial with native readback and a 15-second confirmation. Real discovery showed an unsupported 60 Hz monitor and an active 120 Hz HDR display. Only the latter was eligible. Simulations cover both directions, timeout, session loss, display removal, policy, cloning, external restoration and exit. No live HDR setting was changed. Keep Quick access gated on physical and streamed recovery checks.
 
 - [ ] **Identify the target.** Show the selected display name, resolution, refresh rate and Windows HDR state. Default to the display hosting the panel and allow explicit selection. Distinguish On, Off, Unsupported and Unknown. Disable changes when the target or its capabilities are uncertain.
 - [ ] **Switch one display.** Use native Windows display controls. Revalidate the display identity just before changing HDR and read back the resulting state. Cancel on disconnect or ambiguous identity. Never redirect a pending change to the primary monitor. Refresh on external changes and report failures.
