@@ -123,6 +123,10 @@ enum Destination {
     Primary,
     Window(Identity),
     Monitor(usize),
+    Handoff {
+        monitor: usize,
+        target: Option<Identity>,
+    },
 }
 
 static PLACEMENT: Mutex<Placement> = Mutex::new(Placement::Primary);
@@ -292,18 +296,23 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     let h = handle(w);
     unsafe {
         let foreground = GetForegroundWindow();
-        *PREV.lock().unwrap() = if !foreground.is_null()
-            && foreground != h
-            && pid(foreground) != std::process::id()
-            && IsWindowVisible(foreground) != 0
-        {
-            observe(foreground as usize).map(|t| {
-                desktop::record_foreground(&t);
-                t.identity
-            })
-        } else {
-            None
+        // UAC or the outgoing host can own the foreground during a restart.
+        // Resolve the return target before the first WebView session request.
+        let previous = match destination {
+            Destination::Handoff { target, .. } => target.filter(|id| id.current()),
+            _ if !foreground.is_null()
+                && foreground != h
+                && pid(foreground) != std::process::id()
+                && IsWindowVisible(foreground) != 0 =>
+            {
+                observe(foreground as usize).map(|t| {
+                    desktop::record_foreground(&t);
+                    t.identity
+                })
+            }
+            _ => None,
         };
+        *PREV.lock().unwrap() = previous;
         let mut mi = MONITORINFO::default();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
         let primary = || {
@@ -315,7 +324,10 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
         let monitor = match destination {
             _ if flag("--primary") => primary(),
             Destination::Primary => primary(),
-            Destination::Monitor(handle) => handle as HMONITOR,
+            Destination::Monitor(handle)
+            | Destination::Handoff {
+                monitor: handle, ..
+            } => handle as HMONITOR,
             Destination::Window(id) if id.current() => {
                 MonitorFromWindow(id.handle() as *mut _, MONITOR_DEFAULTTOPRIMARY)
             }
@@ -905,11 +917,8 @@ fn start_host(window: WebviewWindow) {
     std::thread::spawn(move || shortcuts(a));
     let b = window.clone();
     std::thread::spawn(move || controller(b));
-    if let Some((monitor, target)) = restart::destination() {
-        open(&window, Destination::Monitor(monitor), None);
-        if let Some(identity) = target {
-            *PREV.lock().unwrap() = Some(identity);
-        }
+    if let Some(destination) = restart::destination() {
+        open(&window, destination, None);
     } else if !flag("--startup") {
         open(&window, Destination::Foreground, None);
     }

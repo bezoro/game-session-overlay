@@ -157,17 +157,33 @@ pub fn prepare_child() -> bool {
     CHILD.set(req).is_ok()
 }
 
-pub fn destination() -> Option<(usize, Option<Identity>)> {
+pub fn destination() -> Option<Destination> {
     let req = CHILD.get()?;
-    Some((
-        req.monitor,
-        req.target.as_deref().and_then(lookup).map(|t| t.identity),
-    ))
+    Some(Destination::Handoff {
+        monitor: req.monitor,
+        target: req.target.as_deref().and_then(lookup).map(|t| t.identity),
+    })
 }
 
 // Called only in the replacement, before starting input listeners.
 pub fn accept() -> bool {
     let Some(req) = CHILD.get() else { return false };
+    if !wait_for_grant(req, 20_000) {
+        return false;
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if let Ok(Some(owner)) = instance::Activation::claim(true) {
+            return ACTIVATION.set(owner).is_ok();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+// A ready signal alone never authorizes an input listener. The replacement
+// must observe its own account's grant and then acquire the singleton above.
+fn wait_for_grant(req: &Request, timeout_ms: u32) -> bool {
     let id = std::process::id();
     let Ok(ready) = create(&event_name(&req.nonce, "ready", id)) else {
         return false;
@@ -181,17 +197,7 @@ pub fn accept() -> bool {
     if !req.valid() || unsafe { SetEvent(ready.as_raw_handle()) } == 0 {
         return false;
     }
-    if unsafe { WaitForSingleObject(grant.as_raw_handle(), 20_000) } != WAIT_OBJECT_0 {
-        return false;
-    }
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(5) {
-        if let Ok(Some(owner)) = instance::Activation::claim(true) {
-            return ACTIVATION.set(owner).is_ok();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    false
+    unsafe { WaitForSingleObject(grant.as_raw_handle(), timeout_ms) == WAIT_OBJECT_0 }
 }
 
 fn launch(req: &Request) -> Result<OwnedHandle, String> {
@@ -365,4 +371,64 @@ fn transfer_signals_are_one_shot_and_scoped_to_the_user_and_attempt() {
     assert!(!signalled(&event_name(&nonce, "another-account", 0)));
     drop(grant);
     assert!(!signalled(&name));
+}
+
+#[test]
+fn restart_requires_a_live_grant_across_processes() {
+    use std::{os::windows::process::CommandExt, process::Command};
+    const KEY: &str = "GSO_TEST_RESTART_NONCE";
+    if let Ok(nonce) = env::var(KEY) {
+        // Only exercise the named event rendezvous. Do not start the host,
+        // request a different token, or acquire the user's Guide listener.
+        let monitor = unsafe {
+            MonitorFromPoint(
+                windows_sys::Win32::Foundation::POINT::default(),
+                MONITOR_DEFAULTTOPRIMARY,
+            )
+        };
+        let req = Request {
+            nonce,
+            monitor: monitor as usize,
+            target: None,
+            admin: false,
+        };
+        let expected = env::var_os("GSO_TEST_GRANT").is_some();
+        assert_eq!(
+            wait_for_grant(&req, if expected { 5000 } else { 600 }),
+            expected
+        );
+        return;
+    }
+    for allow in [false, true] {
+        let nonce = format!("{:032x}", windows_core::GUID::new().unwrap().to_u128());
+        let grant = create(&event_name(&nonce, &account().unwrap(), 0)).unwrap();
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "restart::restart_requires_a_live_grant_across_processes",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .env(KEY, &nonce)
+            .env_remove("GSO_TEST_GRANT");
+        if allow {
+            command.env("GSO_TEST_GRANT", "1");
+        }
+        let mut child = command.spawn().unwrap();
+        let ready = event_name(&nonce, "ready", child.id());
+        let start = Instant::now();
+        while !signalled(&ready) {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "replacement never reported readiness"
+            );
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if allow {
+            assert_ne!(unsafe { SetEvent(grant.as_raw_handle()) }, 0);
+        }
+        assert!(child.wait().unwrap().success());
+        assert!(!signalled(&ready));
+    }
 }
