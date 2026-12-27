@@ -70,7 +70,7 @@ Session → Screenshot → Capture this display saves the entire overlay monitor
 
 Focus a text field before opening the panel. Choose Keyboard and compose up to 256 characters. Type text closes the overlay and sends Unicode key pairs only after the original window regains focus. It does not press Enter. The original window may change its focused field. Avoid sensitive text. Games that ignore Unicode input can use Windows keyboard instead. Composition is discarded when leaving the page.
 
-Low and empty XInput readings trigger an in-panel warning. A streaming client may report a virtual wired device without battery telemetry.
+Low and empty XInput readings trigger an in-panel warning. A streaming client may report a virtual wired device without battery telemetry. For example, [Aurora](https://github.com/GuiDev1994/aurora-tv/blob/b7eed5e0c2d06ba48265e01d4c1e4d132d027986/src/app/stream/input/session_gamepad.c#L846-L888) can send approximate charge categories, but [Apollo 0.4.6](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/src/platform/windows/input.cpp#L1525-L1540) drops those events for its virtual Xbox 360 controller. A wired or virtual pad shows only the controller icon even if Windows reports full charge. Run `cargo test --locked live_controller_battery -- --ignored --nocapture` to inspect connected XInput slots without sending input. An empty list means no XInput pad was found.
 
 ### Local artwork
 

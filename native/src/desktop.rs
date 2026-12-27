@@ -60,73 +60,6 @@ pub struct Session {
     controller: Option<String>,
     access: Option<elevation::Offer>,
 }
-// Streaming can present a Bluetooth pad as wired. XInput's level byte
-// is meaningful only for devices reporting a known wireless battery.
-fn battery_label(kind: u8, level: u8) -> &'static str {
-    match (kind, level) {
-        (BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH, BATTERY_LEVEL_EMPTY) => "Empty",
-        (BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH, BATTERY_LEVEL_LOW) => "Low",
-        (BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH, BATTERY_LEVEL_MEDIUM) => "Medium",
-        (BATTERY_TYPE_ALKALINE | BATTERY_TYPE_NIMH, BATTERY_LEVEL_FULL) => "Full",
-        _ => "Battery unavailable",
-    }
-}
-fn read_battery(index: u32) -> Option<&'static str> {
-    let mut state = XINPUT_STATE::default();
-    if unsafe { XInputGetState(index, &mut state) } != 0 {
-        return None;
-    }
-    let mut info = XINPUT_BATTERY_INFORMATION::default();
-    if unsafe { XInputGetBatteryInformation(index, BATTERY_DEVTYPE_GAMEPAD, &mut info) } != 0 {
-        return Some("Battery unavailable");
-    }
-    Some(battery_label(info.BatteryType, info.BatteryLevel))
-}
-
-fn battery_for(active: u32, read: impl Fn(u32) -> Option<&'static str>) -> Option<&'static str> {
-    if active < 4 {
-        read(active)
-    } else {
-        (0..4).find_map(read)
-    }
-}
-
-fn battery() -> Option<String> {
-    let active = ACTIVE_PAD.load(Ordering::Acquire);
-    let level = battery_for(active, read_battery)?;
-    (active == ACTIVE_PAD.load(Ordering::Acquire)).then(|| level.to_owned())
-}
-
-#[test]
-fn battery_follows_the_chosen_slot_and_never_substitutes_another_pad() {
-    let read = |i| match i {
-        0 => Some("Full"),
-        2 => Some("Low"),
-        _ => None,
-    };
-    assert_eq!(battery_for(4, read), Some("Full"));
-    assert_eq!(battery_for(2, read), Some("Low"));
-    assert_eq!(battery_for(1, read), None);
-}
-
-#[test]
-fn virtual_pad_does_not_claim_a_connection_or_full_charge() {
-    for kind in [
-        BATTERY_TYPE_WIRED,
-        BATTERY_TYPE_UNKNOWN,
-        BATTERY_TYPE_DISCONNECTED,
-    ] {
-        assert_eq!(
-            battery_label(kind, BATTERY_LEVEL_FULL),
-            "Battery unavailable"
-        );
-    }
-    assert_eq!(battery_label(BATTERY_TYPE_NIMH, BATTERY_LEVEL_LOW), "Low");
-    assert_eq!(
-        battery_label(BATTERY_TYPE_ALKALINE, BATTERY_LEVEL_FULL),
-        "Full"
-    );
-}
 #[tauri::command]
 pub async fn session() -> Result<Session, String> {
     let generation = GENERATION.load(Ordering::SeqCst);
@@ -161,7 +94,7 @@ pub async fn session() -> Result<Session, String> {
             opening: previous.map(Identity::key),
             recent,
             elevated,
-            controller: battery(),
+            controller: battery::current().map(|pad| pad.label().to_owned()),
         })
     })
     .await

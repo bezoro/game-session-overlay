@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod artwork;
+mod battery;
 mod captures;
 mod cursor;
 mod desktop;
