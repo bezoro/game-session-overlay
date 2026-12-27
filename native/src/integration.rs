@@ -57,7 +57,13 @@ pub fn tray(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-const NAME: &str = "Game Session Overlay - Preview.lnk";
+fn startup_name() -> &'static str {
+    if installation::installed() {
+        "Game Session Overlay.lnk"
+    } else {
+        "Game Session Overlay - Preview.lnk"
+    }
+}
 const ARGS: &str = "--startup --guide";
 struct Apartment;
 impl Drop for Apartment {
@@ -79,7 +85,7 @@ fn startup_path() -> Result<PathBuf, String> {
             .map_err(|e| e.to_string())?;
         let path = raw.to_string();
         CoTaskMemFree(Some(raw.0.cast()));
-        Ok(PathBuf::from(path.map_err(|e| e.to_string())?).join(NAME))
+        Ok(PathBuf::from(path.map_err(|e| e.to_string())?).join(startup_name()))
     }
 }
 fn read_link(path: &Path) -> windows::core::Result<(PathBuf, String)> {
@@ -132,6 +138,16 @@ fn apply(path: &Path, exe: &Path, desired: Option<bool>) -> Result<bool, String>
     }
     Ok(enabled)
 }
+// The uninstall hook only removes a link owned by this executable with the
+// exact arguments we wrote. Refuse mismatched, redirected or foreign links.
+pub fn unregister_on_uninstall() {
+    if let (Ok(_com), Ok(exe)) = (apartment(), env::current_exe()) {
+        if let Ok(path) = startup_path() {
+            let _ = apply(&path, &exe, Some(false));
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn startup(enabled: Option<bool>) -> Result<bool, String> {
     if flag("--demo") || flag("--verify") {
@@ -176,7 +192,7 @@ fn disabled_by_windows() -> bool {
         .open_subkey(
             r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder",
         )
-        .and_then(|key| key.get_raw_value(NAME))
+        .and_then(|key| key.get_raw_value(startup_name()))
         .is_ok_and(|value| matches!(value.bytes.first(), Some(3 | 7)))
 }
 

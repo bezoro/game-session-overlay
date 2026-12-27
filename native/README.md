@@ -14,11 +14,13 @@ dotnet tool restore
 
 The verification script uses the pinned Rust toolchain, npm and Cargo lockfiles, production frontend, Chrome tests, Rust tests and Windows version checks. Use `-Release` for optimized binaries. Add `-OfflineCheck` on a machine with automation disabled to verify the CLI and the MCP handshake. `-ReportDirectory <path>` writes a compact JSON report. Add `-Screenshots` to include the three tabs. The Windows workflow supplies the existing build identity and keeps the native executables out of retained artifacts.
 
+See [Native Windows packages](PACKAGING.md) for local Setup validation, startup behavior and the isolated install, upgrade and rollback test.
+
 The workspace also builds [gso.exe for the CLI and MCP](AUTOMATION.md). The standard native host accepts local commands only when started with `--automation`. Use the same output directory for both executables.
 
 The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing directory to capture the three tabs with test data.
 
-Omit --demo to use real Windows applications, audio and playback. Window actions and volume changes then affect the desktop. Ctrl+Alt+F10 toggles visibility and Ctrl+Alt+F11 exits. Use --guide only when another overlay does not own the controller shortcut. The --verify flag cycles visibility and records timing beside the executable. Pair it with --demo for UI verification.
+Omit --demo to use real Windows applications, audio and playback. Window actions and volume changes then affect the desktop. Ctrl+Alt+F10 toggles visibility and Ctrl+Alt+F11 exits. For portable builds use --guide only when another overlay does not own the controller shortcut. The installed native build enables Guide support automatically and uses the saved activation preference. The --verify flag cycles visibility and records timing beside the executable. Pair it with --demo for UI verification.
 
 Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
 Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes.

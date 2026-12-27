@@ -9,6 +9,7 @@ mod display;
 mod documents;
 mod elevation;
 mod focus;
+mod installation;
 mod instance;
 mod integration;
 mod outside;
@@ -591,7 +592,7 @@ fn configure_controls(mut settings: Controls) -> bool {
     settings.deadzone = settings.deadzone.clamp(8000, 28000);
     settings.hold_ms = settings.hold_ms.clamp(500, 3000);
     *CONTROLS.lock().unwrap() = settings;
-    flag("--guide")
+    flag("--guide") || installation::installed()
 }
 
 #[derive(Default)]
@@ -738,7 +739,7 @@ fn other_pad_can_open_and_take_over_without_inheriting_a_press() {
 fn controller(w: WebviewWindow) {
     unsafe {
         let h = handle(&w);
-        let guide = flag("--guide");
+        let guide = flag("--guide") || installation::installed();
         let dll = GetModuleHandleA(c"xinput1_4.dll".as_ptr().cast());
         let ext = if guide {
             GetProcAddress(dll, 100 as *const u8).map(|f| std::mem::transmute::<_, Input>(f))
@@ -1011,6 +1012,7 @@ fn build_version(app: tauri::AppHandle) -> String {
 }
 
 fn main() {
+    installation::start();
     START.set(Instant::now()).unwrap();
     if flag("--handoff") {
         if !restart::prepare_child() {
@@ -1040,6 +1042,7 @@ fn main() {
     }
     tauri::Builder::default()
         .setup(|app| {
+            log(&format!("installed={}", installation::installed()));
             log(&format!(
                 "Game Session Overlay {}",
                 app.package_info().version

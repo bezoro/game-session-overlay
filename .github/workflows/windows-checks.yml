@@ -107,7 +107,8 @@ jobs:
               exit 0
             }
           }
-          ./native/verify.ps1 -WorkflowIdentity -OfflineCheck -ReportDirectory $env:CHECKS_DIR -Screenshots:($env:CAPTURE_NATIVE -eq 'true')
+          ./native/verify.ps1 -Release -WorkflowIdentity -OfflineCheck -ReportDirectory $env:CHECKS_DIR -Screenshots:($env:CAPTURE_NATIVE -eq 'true')
+          ./native/test-install.ps1 -ReportDirectory $env:CHECKS_DIR
 
       - name: Build solution
         id: build
