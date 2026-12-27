@@ -4,6 +4,7 @@ mod captures;
 mod cursor;
 mod desktop;
 mod display;
+mod documents;
 mod elevation;
 mod focus;
 mod instance;

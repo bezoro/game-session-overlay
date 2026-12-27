@@ -1,9 +1,6 @@
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::os::windows::{
-    fs::{MetadataExt, OpenOptionsExt},
-    io::AsRawHandle,
-};
+use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -70,21 +67,6 @@ fn valid_folder(name: &str) -> bool {
         && label.chars().all(|c| c.is_alphanumeric() || c == ' ')
         && key.len() == 16
         && key.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-// Keep directory handles open without delete sharing through the whole operation.
-pub(crate) fn pin_folder(path: &Path) -> Result<fs::File, String> {
-    let f = OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    let m = f.metadata().map_err(|e| e.to_string())?;
-    if !m.is_dir() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("Unsafe capture directory.".into());
-    }
-    Ok(f)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

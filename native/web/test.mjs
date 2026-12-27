@@ -1167,6 +1167,80 @@ try {
     await access("return", "two");
     await steam.getByRole("button", {name: "Return to standard mode"}).click();
     await steam.waitForFunction(() => window.restartArgs?.id === null);
+    // Waiting for the documents directory must not trap the controller or
+    // reopen a cancelled file picker when an older read finishes.
+    await steam.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        const previous = api.invoke;
+        window.fileReads = [];
+        window.fileWrites = [];
+        api.invoke = (command, args) => {
+            if (command === "import_themes")
+                return new Promise((resolve, reject) => window.fileReads.push({ resolve, reject }));
+            if (command === "export_theme")
+                return new Promise(resolve => window.fileWrites.push({ resolve, args }));
+            return previous(command, args);
+        };
+    });
+    const themeButton = (name) => steam.getByRole("button", { name, exact: true }).first();
+    await themeButton("System").click();
+    await themeButton("Appearance").click();
+    await themeButton("Mint").click();
+    await themeButton("Library").click();
+    await themeButton("Export theme").click();
+    await steam.keyboard.press("Enter");
+    assert.equal(await steam.evaluate(() => window.fileWrites.length), 1);
+    await steam.evaluate(() => window.fileWrites[0].resolve("Theme.json"));
+    await themeButton("Import theme").click();
+    await steam.waitForFunction(() => window.fileReads.length === 1);
+    await steam.keyboard.press("Escape");
+    await themeButton("Import theme").click();
+    await steam.waitForFunction(() => window.fileReads.length === 2);
+    await steam.evaluate(() => {
+        const value = JSON.parse(window.fileWrites[0].args.data);
+        window.fileReads[1].resolve([
+            ["Theme-03439c.json", JSON.stringify({ ...value, name: "Forest" })],
+            ["invalid.json", JSON.stringify({ ...value, layout: ["Audio"] })],
+            ["broken.json", "{"],
+        ]);
+    });
+    const forest = steam.getByRole("button", { name: /Forest/ });
+    await forest.waitFor();
+    await steam.evaluate(() => window.fileReads[0].resolve([]));
+    await steam.waitForTimeout(40);
+    assert.equal(await forest.count(), 1);
+    assert.equal(await steam.locator("main button:disabled").count(), 2);
+    assert.equal(await steam.evaluate(() => localStorage.getItem("themes.v1")), null);
+    await steam.keyboard.press("ArrowDown");
+    assert.match(await steam.locator(":focus").innerText(), /Forest/);
+    await steam.keyboard.press("Enter");
+    await steam.getByRole("button", { name: /Name.*Forest/ }).waitFor();
+    assert.equal(await steam.evaluate(() => localStorage.getItem("themes.v1")), null);
+    await themeButton("Apply").click();
+    const importedThemes = await steam.evaluate(() => JSON.parse(localStorage.getItem("themes.v1")));
+    assert.equal(importedThemes.length, 1);
+    assert.equal(importedThemes[0].name, "Forest");
+    assert.equal(importedThemes[0].colors.accent, "#75e5b6");
+    await themeButton("Appearance").click();
+    await themeButton("Library").click();
+    await themeButton("Import theme").click();
+    await steam.waitForFunction(() => window.fileReads.length === 3);
+    await steam.evaluate(() => {
+        const value = JSON.parse(window.fileWrites[0].args.data);
+        window.fileReads[2].resolve([["again.json", JSON.stringify({ ...value, name: "Forest" })]]);
+    });
+    await forest.click();
+    await steam.getByRole("button", { name: /Name.*Forest 1/ }).waitFor();
+    await themeButton("Cancel").click();
+    assert.deepEqual(await steam.evaluate(() => JSON.parse(localStorage.getItem("themes.v1"))), importedThemes);
+    await themeButton("Appearance").click();
+    await themeButton("Library").click();
+    await themeButton("Import theme").click();
+    await steam.waitForFunction(() => window.fileReads.length === 4);
+    await themeButton("Apps").click();
+    await steam.evaluate(() => window.fileReads[3].reject(new Error("late failure")));
+    await steam.waitForTimeout(40);
+    assert.equal(await steam.getByText("Theme folder unavailable").count(), 0);
     await p.bringToFront();
     await p.evaluate(() => localStorage.clear());
     await p.reload();

@@ -45,7 +45,8 @@ fn list(dir: &std::path::Path) -> Result<Vec<String>, String> {
 }
 
 pub mod library;
-use library::{album_on, pin_folder};
+use crate::documents::pin_folder;
+use library::album_on;
 
 // Decode one row at a time so a 4K original never crosses the WebView bridge.
 fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result<Vec<u8>, String> {

@@ -65,8 +65,11 @@
     let tone = $state(hsv("#ffc038"));
     let picked = $state("#ffc038");
     let field = $state<HTMLButtonElement>();
-    let imports = $state<[string, string][]>([]);
-    let importing = $state(false);
+    type ThemeFile = { filename: string; theme?: Theme };
+    type FileView = { files?: ThemeFile[]; failed?: boolean };
+    let fileView = $state.raw<FileView>();
+    let importButton = $state<HTMLButtonElement>();
+    let exporting = $state(false);
     let pressure: number;
     let saved = $state<HTMLElement>();
     let alive = true;
@@ -113,6 +116,7 @@
     });
     async function first() {
         await tick();
+        if (!alive) return;
         document.querySelector("main")?.scrollTo(0, 0);
         if (field) field.focus();
         else void focusFirst();
@@ -175,9 +179,8 @@
                 void closePicker(false);
                 return true;
             }
-            if (importing) {
-                importing = false;
-                void first();
+            if (fileView) {
+                void closeFiles();
                 return true;
             }
             return false;
@@ -240,45 +243,55 @@
         editing = duplicate ? undefined : t.name;
         if (duplicate) draft.name = unique(t.name);
         tab = "Basic";
-        importing = false;
+        fileView = undefined;
         void first();
     }
-    async function files() {
+    async function closeFiles() {
+        fileView = undefined;
+        await tick();
+        if (alive) importButton?.focus();
+    }
+    function inspectFile([filename, data]: [string, string]): ThemeFile {
         try {
-            imports = demo
-                ? [["Demo.json", JSON.stringify(draft)]]
-                : await invoke<[string, string][]>("import_themes");
-            if (alive) {
-                importing = true;
-                void first();
-            }
+            const theme = JSON.parse(data);
+            if (valid(theme)) return { filename, theme };
         } catch {
-            notify("Theme folder unavailable");
+            // Keep broken files identifiable without offering to apply them.
+        }
+        return { filename };
+    }
+    async function files() {
+        // Use the view itself to distinguish a new request after Back.
+        const pending: FileView = {};
+        fileView = pending;
+        void first();
+        try {
+            const results: [string, string][] = demo
+                ? [["Demo.json", JSON.stringify(draft)]]
+                : await invoke("import_themes");
+            if (alive && fileView === pending)
+                fileView = { files: results.map(inspectFile) };
+        } catch {
+            if (alive && fileView === pending) fileView = { failed: true };
         }
     }
-    function read(data: string) {
-        try {
-            const t = JSON.parse(data);
-            if (valid(t)) {
-                choose(t, true);
-                return;
-            }
-        } catch {}
-        notify("Invalid theme. Nothing changed.");
-    }
     async function write() {
+        if (exporting) return;
         if (demo) {
             notify("Export preview");
             return;
         }
+        exporting = true;
         try {
             await invoke("export_theme", {
                 data: JSON.stringify(draft),
                 token,
             });
-            notify("Saved in Documents / Game Session Overlay Themes");
+            if (alive) notify("Saved in Documents / Game Session Overlay Themes");
         } catch {
-            notify("Theme export failed");
+            if (alive) notify("Theme export failed");
+        } finally {
+            exporting = false;
         }
     }
     function save() {
@@ -417,24 +430,40 @@
                 </div>{/if}
         {/each}
     </div>
-{:else if importing}
+{:else if fileView}
     <h2>Import theme</h2>
     <p>Documents / Game Session Overlay Themes</p>
-    <button
-        class="row"
-        onclick={() => {
-            importing = false;
-            void first();
-        }}
-    >
-        Back
-    </button>
-    {#each imports as item}<button
-            class="row file"
-            onclick={() => read(item[1])}
-        >
-            {item[0]}
-        </button>{:else}<p>No JSON themes found</p>{/each}
+    <button class="row" onclick={closeFiles}>Back</button>
+    {#if fileView.failed}
+        <p role="status">Theme folder unavailable</p>
+        <button class="row" onclick={files}><RotateCcw />Try again</button>
+    {:else if fileView.files}
+        {#each fileView.files as { filename, theme }}
+            <button
+                class="row"
+                disabled={!theme}
+                onclick={() => {
+                    if (theme) choose(theme, bank.some(t => t.name === theme.name));
+                }}
+            >
+                {#if theme}
+                    <span class="samples" aria-hidden="true">
+                        {#each [theme.colors.panel, theme.colors.text, theme.colors.accent] as color}
+                            <i style:background={color}></i>
+                        {/each}
+                    </span>
+                {/if}
+                <span class="fileInfo">{theme?.name ?? "Invalid theme"}<small>{filename}</small></span>
+            </button>
+        {:else}
+            <p role="status">No JSON themes found</p>
+        {/each}
+        {#if fileView.files.some(item => item.theme)}
+            <p>Preview a theme, then choose Apply to save it to this profile.</p>
+        {/if}
+    {:else}
+        <p role="status">Looking for themes…</p>
+    {/if}
 {:else}
     <h2>Appearance</h2>
     <div class="pair tabs">
@@ -577,8 +606,12 @@
                 </button>
             </div>
         {/each}
-        <button class="row" onclick={files}>Import theme</button>
-        <button class="row" onclick={write}>Export theme</button>
+        <button class="row" bind:this={importButton} onclick={files}>
+            Import theme
+        </button>
+        <button class="row" aria-disabled={exporting} onclick={write}>
+            {exporting ? "Exporting…" : "Export theme"}
+        </button>
     {/if}
     {#if contrast(shown) < 4.5 || shown.opacity < 60}<p class="alert">
             Low contrast · X + Y or F9 restores readability
@@ -671,8 +704,22 @@
     .actions {
         margin: 0.7em 0;
     }
-    .file {
+    .file, .fileInfo {
+        min-width: 0;
         overflow-wrap: anywhere;
+    }
+    .fileInfo small {
+        display: block;
+        font-size: 0.81em;
+        font-weight: 400;
+        opacity: 0.8;
+        margin-top: 0.22em;
+    }
+    .samples {
+        display: flex;
+    }
+    .samples i + i {
+        margin-left: -0.3em;
     }
     p {
         font-size: 0.84em;

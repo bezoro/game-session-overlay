@@ -1,17 +1,9 @@
 //! Read a bounded copy of WPF preferences. Never open an arbitrary path from
 //! the WebView or transfer executable paths, shortcuts or app bindings.
-use crate::captures::library::pin_folder;
+use crate::documents::{pin_folder, read_text};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::OpenOptions,
-    io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-};
+use std::{io::ErrorKind, path::Path};
 use tauri::Manager;
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-};
 
 const INVALID: &str = "Previous settings are invalid or from an unsupported version.";
 const UNAVAILABLE: &str = "Could not read the previous settings.";
@@ -57,31 +49,12 @@ pub struct Preview {
 }
 
 fn document<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, &'static str> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(UNAVAILABLE),
-    };
-    let meta = file.metadata().map_err(|_| UNAVAILABLE)?;
-    if !meta.is_file()
-        || meta.len() > LIMIT
-        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    {
-        return Err(INVALID);
+    match read_text(path, LIMIT) {
+        Ok(json) => serde_json::from_str(&json).map(Some).map_err(|_| INVALID),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == ErrorKind::InvalidData => Err(INVALID),
+        Err(_) => Err(UNAVAILABLE),
     }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| UNAVAILABLE)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(INVALID);
-    }
-    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    serde_json::from_slice(json).map(Some).map_err(|_| INVALID)
 }
 
 fn valid_layout(side: &str, scale: u16) -> bool {

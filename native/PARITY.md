@@ -107,7 +107,7 @@ Test rapid navigation, mute, output changes and device loss. Feedback must never
 
 ### Controller-first theme editor
 
-The native preview includes System > Appearance with a draft preview, palette, layout and a per-profile library. F9 or X + Y opens recovery with default colors. JSON exchange uses Documents / Game Session Overlay Themes. Browser checks cover preset cancellation, picker cancellation, application across reload and recovery without deleting the saved theme. Physical controller, TV readability and Windows file exchange still need live verification.
+The native preview includes System > Appearance with a draft preview, palette, layout and a per-profile library. F9 or X + Y opens recovery with default colors. JSON exchange uses Documents / Game Session Overlay Themes. Browser checks cover preset cancellation, picker cancellation, application across reload and recovery without deleting the saved theme. Windows temporary-folder tests round-trip files, reject oversize and invalid UTF-8 input and cancel a stale export. Browser tests verify read cancellation, an older read completing last, duplicate export requests, invalid themes and applying or cancelling a copy. Real controller use, TV readability and the complete WebView-to-Documents flow remain pending.
 
 Plan for System → Appearance. Every operation, including naming, file selection and recovery, must work from the couch without a mouse or physical keyboard.
 
