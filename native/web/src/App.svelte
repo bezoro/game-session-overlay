@@ -1034,6 +1034,7 @@
     let triggerTimer: number | undefined;
     let pressure = 0;
     function stopPressure() {
+        editor?.adjustOpacity(0);
         clearTimeout(triggerTimer);
         pressure = 0;
     }
@@ -1044,7 +1045,10 @@
         if (percent !== c.percent) adjust(c, { percent });
     }
     function nativePressure(value: number) {
-        if(editor){editor.adjustOpacity(hidden || popup.open || !document.hasFocus()?0:value);return}
+        if (editor) {
+            editor.adjustOpacity(hidden || picker || popup.open || !document.hasFocus() ? 0 : value);
+            return;
+        }
         if (!value || hidden || !document.hasFocus() || popup.open || picker) {
             stopPressure();
             return;
@@ -1940,7 +1944,7 @@
                 {:else if page === "Appearance"}
                     {#if !hidden}
                         {#key profile.name}
-                        <Appearance bind:this={editor} original={assigned ?? themeDefaults(profile.accent)}
+                        <Appearance bind:this={editor} {pad} {swapXY} original={assigned ?? themeDefaults(profile.accent)}
                             bank={themes} preview={value=>draft=value} apply={applyTheme}
                             remove={removeTheme} cancel={()=>back()} {ask} {notify}
                             demo={session.demo} token={openingToken}/>

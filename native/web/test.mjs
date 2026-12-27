@@ -1117,6 +1117,38 @@ try {
     await click("Appearance");
     await click("Mint");
     await p.locator('[data-color="accent"]').click();
+    await p.locator(".field:focus").waitFor();
+    // A held trigger must stop on blur even if the device never sends zero.
+    const readOpacity = () => p.locator(".channel b").last().innerText();
+    await p.evaluate(()=>window.nativePressure(-8));
+    await p.waitForFunction(()=>document.querySelectorAll(".channel b")[1].textContent.trim() !== "100%");
+    await p.evaluate(()=>window.dispatchEvent(new Event("blur")));
+    const stoppedOpacity = await readOpacity();
+    await p.waitForTimeout(200);
+    assert.equal(await readOpacity(), stoppedOpacity);
+    await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    const padTap = (button) => p.evaluate(k => {
+        window.nativeKey(k);
+        window.nativeKey("");
+    }, button);
+    await padTap("y");
+    assert.match(await p.locator(":focus").innerText(), /Add favorite/);
+    await padTap("Enter");
+    const savedColor = await p.locator(".swatches button").first().getAttribute("aria-label");
+    await padTap("ArrowDown");
+    assert.equal(await p.locator(":focus").getAttribute("aria-label"), savedColor);
+    await padTap("Escape");
+    await p.locator(".field:focus").waitFor();
+    await padTap("PageDown");
+    await padTap("y");
+    await padTap("ArrowDown");
+    await padTap("Enter");
+    await p.locator(".field:focus").waitFor();
+    await p.getByText(savedColor,{exact:true}).waitFor();
+    await padTap("x");
+    await p.getByRole("heading", {name:"Hex color"}).waitFor();
+    await padTap("Escape");
+    await p.locator(".field:focus").waitFor();
     await click("Cancel");
     await click("Apply");
     await p.waitForFunction(() => localStorage.getItem("themes.v1"));

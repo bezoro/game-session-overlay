@@ -24,9 +24,11 @@
         type Color,
         type Theme,
     } from "./themes";
-    import { focusFirst } from "./navigation";
+    import { focusFirst, move } from "./navigation";
     let {
         original,
+        pad,
+        swapXY,
         bank,
         preview,
         apply,
@@ -38,6 +40,8 @@
         token,
     }: {
         original: Theme;
+        pad: boolean;
+        swapXY: boolean;
         bank: Theme[];
         preview: (value: Theme | undefined) => void;
         apply: (value: Theme, replacing?: string) => void;
@@ -64,6 +68,7 @@
     let imports = $state<[string, string][]>([]);
     let importing = $state(false);
     let pressure: number;
+    let saved = $state<HTMLElement>();
     let alive = true;
     function swatches(id: string): string[] {
         try {
@@ -144,12 +149,22 @@
     }
     export function adjustOpacity(value: number) {
         clearInterval(pressure);
-        if (!key || typing || !value) return;
+        if (!key || typing || !value || saved?.contains(document.activeElement)) return;
         const step = () => change("a", Math.sign(value));
         step();
         pressure = window.setInterval(step, 135 - 10 * Math.abs(value));
     }
     export function handleKey(input: string) {
+        if (key && saved?.contains(document.activeElement)) {
+            if (input === "Escape" || input === "y") {
+                field?.focus();
+                return true;
+            }
+            if (input.startsWith("Arrow")) {
+                move(saved, input);
+                return true;
+            }
+        }
         if (input === "Escape") {
             if (typing) {
                 typing = undefined;
@@ -179,7 +194,7 @@
             return true;
         }
         if (input === "y") {
-            updateFavorite();
+            saved?.querySelector("button")?.focus();
             return true;
         }
         if (field !== document.activeElement) return false;
@@ -358,17 +373,22 @@
     >
         <span style:left={tone.s + "%"} style:top={100 - tone.v + "%"}></span>
     </button>
-    <div class="pair">
+    <div class="pair channel">
         <button onclick={() => change("h", -3)}>Hue -</button><b>
             {tone.h}&deg;
         </b><button onclick={() => change("h", 3)}>Hue +</button>
     </div>
-    <div class="pair">
+    <div class="pair channel">
         <button onclick={() => change("a", -1)}>Opacity -</button><b>
             {tone.a}%
         </b><button onclick={() => change("a", 1)}>Opacity +</button>
     </div>
-    <p>LB / RB hue · LT / RT opacity · X hex · Y favorite</p>
+    <p class="keys">
+        <span>{pad ? "LB / RB" : "PgUp / PgDn"} · Hue</span>
+        {#if pad}<span>LT / RT · Opacity</span>{/if}
+        <span>{pad && swapXY ? "Y" : "X"} · Hex</span>
+        <span>{pad && swapXY ? "X" : "Y"} · Saved colors</span>
+    </p>
     <div class="pair">
         <button onclick={() => closePicker(false)}>Cancel</button><button
             onclick={() => closePicker(true)}
@@ -376,22 +396,27 @@
             <Check />Accept
         </button>
     </div>
-    <button class="row" onclick={updateFavorite}>
-        <Star />{favorites.includes(picked)
-            ? "Remove favorite"
-            : "Add favorite"}
-    </button>
-    {#each [favorites, recent] as list, j}
-        {#if list.length}<h3>{j ? "Recent" : "Favorites"}</h3>
-            <div class="swatches">
-                {#each list as color}<button
-                        aria-label={color}
-                        onclick={() => set(color)}
-                    >
-                        <i style:background={color}></i>
-                    </button>{/each}
-            </div>{/if}
-    {/each}
+    <div bind:this={saved} class="saved">
+        <button class="row" onclick={updateFavorite}>
+            <Star />{favorites.includes(picked)
+                ? "Remove favorite"
+                : "Add favorite"}
+        </button>
+        {#each [favorites, recent] as list, j}
+            {#if list.length}<h3>{j ? "Recent" : "Favorites"}</h3>
+                <div class="swatches">
+                    {#each list as color}<button
+                            aria-label={color}
+                            onclick={() => {
+                                set(color);
+                                field?.focus();
+                            }}
+                        >
+                            <i style:background={color}></i>
+                        </button>{/each}
+                </div>{/if}
+        {/each}
+    </div>
 {:else if importing}
     <h2>Import theme</h2>
     <p>Documents / Game Session Overlay Themes</p>
@@ -613,6 +638,20 @@
         border: 2px solid white;
         box-shadow: 0 0 0 0.12em black;
         border-radius: 50%;
+    }
+    .channel {
+        align-items: center;
+    }
+    .channel b {
+        text-align: center;
+        min-width: 3.3em;
+        font-variant-numeric: tabular-nums;
+    }
+    .keys {
+        display: flex;
+        justify-content: space-evenly;
+        flex-wrap: wrap;
+        gap: .4em .8em;
     }
     .swatches {
         display: grid;
