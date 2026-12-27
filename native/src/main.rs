@@ -9,6 +9,7 @@ mod focus;
 mod instance;
 mod integration;
 mod outside;
+mod pointer;
 mod restart;
 mod shortcuts;
 mod sounds;
@@ -759,6 +760,7 @@ fn controller(w: WebviewWindow) {
             }
             pads.configure(settings);
             if !active && settings.key == ActivationKey::Off {
+                pointer::consume(Instant::now(), None, false);
                 pads = Pads::default();
                 probe = Instant::now();
                 trigger_ready = false;
@@ -807,7 +809,12 @@ fn controller(w: WebviewWindow) {
                 connected = Some(found)
             }
             let down = found.is_some() && gamepad.wButtons & 1024 != 0;
-            if guide_released {
+            let testing = pointer::consume(
+                now,
+                found.filter(|_| active).map(|slot| (slot, gamepad)),
+                guide_released,
+            );
+            if guide_released && !testing {
                 let placement = PLACEMENT.lock().unwrap().clone();
                 let foreground = GetForegroundWindow() as usize;
                 let destination = if IsWindowVisible(h) != 0 {
@@ -829,7 +836,7 @@ fn controller(w: WebviewWindow) {
             } else {
                 ""
             };
-            if !active || found.is_none() || down {
+            if !active || found.is_none() || down || testing {
                 armed = false
             } else if k.is_empty() {
                 armed = true
@@ -1044,6 +1051,8 @@ fn main() {
             captures::library::recycle,
             captures::library::preview,
             configure_controls,
+            pointer::start_pointer_trial,
+            pointer::stop_pointer_trial,
             guide_display,
             displays,
             display_details,

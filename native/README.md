@@ -76,6 +76,14 @@ Low and empty XInput readings trigger an in-panel warning. A streaming client ma
 
 The game card uses Steam library artwork when a local installation manifest matches the game directory and a cached hero or header JPEG is available. Apps uses local executable icons where available. Missing assets fall back to the built-in designs. No network lookup is required.
 
+### Mouse Mode test
+
+Open System → Controller shortcuts → Mouse Mode. Adjust speed, deadzone, acceleration and scrolling before choosing Test controls. These preferences are independent of normal menu navigation and persist across profiles.
+
+Use the left stick to move the test cursor, the D-pad for small steps and the right stick to scroll. LT slows movement and RT speeds it up. A clicks, double-clicks or drags the target. X right-clicks. Y opens a local keyboard. B or the activation shortcut stops the test. The labels follow any A/B and X/Y swaps.
+
+The test stays inside the overlay and never sends mouse actions or text to Windows. Losing focus, disconnecting the controller or leaving the test idle for 90 seconds cancels the session. Watch the application behind the panel during a safe test. If it moves in response to the controller, record the application, display mode and whether the session was streamed. Desktop control awaits input isolation checks.
+
 ### Controller shortcuts
 
 System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.

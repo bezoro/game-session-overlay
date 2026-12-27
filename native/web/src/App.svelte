@@ -4,6 +4,7 @@
     import KeyboardPanel from "./KeyboardPanel.svelte";
     import { MousePointer2 } from "@lucide/svelte";
     import AppIcon from "./AppIcon.svelte";
+    import MouseMode from "./MouseMode.svelte";
     import DisplayDetails from "./DisplayDetails.svelte";
     import Appearance from "./Appearance.svelte";
     import { library, defaults as themeDefaults, css as themeCss, type Theme } from "./themes";
@@ -641,6 +642,7 @@
         invoke("navigation_sound", {token: openingToken, cue: name, count}).catch(()=>{});
     }
     let openingToken = $state(0);
+    let mouseMode = $state<ReturnType<typeof MouseMode>>();
     let gallery = $state<ReturnType<typeof Gallery>>();
     let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
     async function toggleDismiss() {
@@ -779,7 +781,7 @@
         focusFirst();
     }
     async function back(depth = trail.length - 1) {
-        if (!popup.open && !picker && (gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
+        if (!popup.open && !picker && (mouseMode?.handleKey("Escape") || gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
         if (popup.open) {
             popup.close();
             return;
@@ -1107,7 +1109,7 @@
                 );
             return;
         }
-        if (gallery?.handleKey(key) || (key!=="Escape" && editor?.handleKey(key))) return;
+        if (mouseMode?.handleKey(key) || gallery?.handleKey(key) || (key!=="Escape" && editor?.handleKey(key))) return;
         if (key === "Escape") {
             back();
             return;
@@ -1944,6 +1946,8 @@
                             demo={session.demo} token={openingToken}/>
                         {/key}
                     {/if}
+                {:else if page === "Mouse Mode"}
+                    {#if !hidden}<MouseMode bind:this={mouseMode} {native} token={openingToken} {swapAB} {swapXY} />{/if}
                 {:else if page === "Controller shortcuts"}
                     <h2>Controller shortcuts</h2>
                     <h3>Open and hide</h3>
@@ -1962,6 +1966,9 @@
                     <p>Ctrl + Alt + F10 also opens the overlay.</p>
                     <button class="row" onclick={() => setActivation(activation, thresholds[(thresholds.indexOf(deadzone) + 1) % thresholds.length])}>
                         Stick deadzone<small>{Math.round(deadzone / 32767 * 100)}%</small>
+                    </button>
+                    <button class="row" onclick={() => go("Mouse Mode")}>
+                        <MousePointer2 />Mouse Mode<small>Test</small><ChevronRight />
                     </button>
                     <h3>Button layout</h3>
                     <button class="row" aria-pressed={swapAB} onclick={() => toggleButtons("AB")}>
@@ -2344,7 +2351,9 @@
         {/key}
     </main>
     <footer>
-        {#if pad && volumeChannel && !picker}
+        {#if mouseMode?.testingControls()}
+            <span>{#if pad}{@render hint("A")} Click{:else}Mouse Mode test{/if}</span>
+        {:else if pad && volumeChannel && !picker}
             <button
                 onclick={() =>
                     volumeChannel &&
@@ -2388,7 +2397,7 @@
                     </button>{/if}{/if}
         {/if}
         <button onclick={() => back()}>
-            {@render hint("B")}{tab || page ? "Back" : "Hide"}
+            {@render hint("B")}{mouseMode?.testingControls() ? "Stop test" : tab || page ? "Back" : "Hide"}
         </button>
     </footer>
     {#if message}<aside role="status">{message}</aside>{/if}

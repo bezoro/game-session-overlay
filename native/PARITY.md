@@ -59,7 +59,7 @@ The native preview now offers a per-process prompt, a manual restart under Windo
 
 ### Mouse Mode
 
-Add a temporary pointer mode to Session for launchers, menus and dialogs that require a mouse.
+The [controller test](README.md#mouse-mode-test) is available in System → Controller shortcuts → Mouse Mode. The test surface consumes input from one controller and only moves a cursor inside the panel. Rust tests cover neutral entry, motion, scrolling, face button swaps, a disconnect during drag, controller changes, stale openings and inactivity. Production browser tests cover click and double-click, a local keyboard, drag cancellation, missing controllers and stale replies. No system cursor input or confinement is enabled. Use this test to establish whether a launcher or game also responds before enabling a temporary desktop mode.
 
 - [ ] **Prove isolation first.** Test Playnite, Steam Big Picture and a game polling XInput directly, locally and via Apollo. Verify that clicks never trigger game actions. Limit availability to verified contexts if focus alone cannot prevent duplicate input.
 - [ ] **Enter and exit.** Wait for button release, hide the panel, reveal the pointer and show a subtle mode indicator. B returns to the application. Guide or the configured shortcut returns to the panel. Consume exit input through release and restore normal cursor behavior.

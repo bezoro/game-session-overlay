@@ -163,6 +163,26 @@ try {
     assert.equal(await p.getByRole("button", { name: "View + Menu" }).getAttribute("aria-pressed"), "true");
     await p.getByRole("button", { name: /Swap X and Y/ }).click();
     await click("Guide");
+    await p.getByRole("button", {name:/Mouse Mode/}).click();
+    await p.getByRole("button", {name:/^Speed/}).click();
+    await p.getByRole("button", {name:/Invert scrolling/}).click();
+    await click("Test controls");
+    await key("Enter");
+    await key("Enter");
+    await p.getByText("Double click", {exact:true}).waitFor();
+    await key("x");
+    await p.getByText("Right click", {exact:true}).waitFor();
+    await key("y");
+    await p.getByRole("heading", {name:"Test keyboard"}).waitFor();
+    await key("Escape");
+    await p.locator(".board").waitFor();
+    await key("Escape");
+    await p.getByRole("button", {name:"Test controls"}).waitFor();
+    await key("Escape");
+    await p.getByRole("button", {name:/Mouse Mode/}).click();
+    assert.equal(await p.getByRole("button", {name:/^Speed/}).locator("small").textContent(), "125%");
+    assert.equal(await p.getByRole("button", {name:/Invert scrolling/}).getAttribute("aria-pressed"), "true");
+    await key("Escape");
     await p.getByRole("button", { name: /Swap A and B/ }).click();
     await p.evaluate(() => {window.nativeKey("Enter"); window.nativeKey("");});
     await p.getByRole("button", { name: /Controller shortcuts/ }).click();
@@ -962,6 +982,77 @@ try {
     await setReopenedLevel(73);
     assert.deepEqual(await steam.evaluate(()=>window.cues.filter(x=>x.cue==="slider").map(x=>x.count)),[16,5,2]);
     await steam.bringToFront();
+    // Exercise the same pointer messages a Tauri Channel receives, including
+    // a disconnected controller during a drag and late events after reopening.
+    await steam.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        const previous = api.invoke;
+        window.trials = [];
+        window.stoppedTrials = [];
+        api.transformCallback = callback => {
+            let index = 0;
+            window.trials.push(message => callback({index:index++, message}));
+            return window.trials.length;
+        };
+        api.invoke = async (cmd, args) => {
+            if (cmd === "start_pointer_trial") {
+                window.pointerSettings = args.settings;
+                if (window.unplugged) throw "Connect a controller to test Mouse Mode.";
+                return;
+            }
+            if (cmd === "stop_pointer_trial") {
+                window.stoppedTrials.push(args.request);
+                return;
+            }
+            return previous(cmd, args);
+        };
+    });
+    await steam.getByRole("button", {name:"System", exact:true}).click();
+    await steam.getByRole("button", {name:/Controller shortcuts/}).click();
+    await steam.getByRole("button", {name:/Mouse Mode/}).click();
+    const startTest = () => steam.getByRole("button", {name:"Test controls"}).click();
+    await startTest();
+    await steam.waitForFunction(() => window.trials.length === 1);
+    assert.deepEqual(await steam.evaluate(()=>window.pointerSettings), {
+        sensitivity:100,deadzone:20,scroll:100,acceleration:true,invert:false,swapAb:false,swapXy:false,
+    });
+    const dragTarget = () => steam.evaluate(() => {
+        const sample = {kind:"move", x:0, y:0, wheelX:0, wheelY:0, left:true, right:false};
+        window.trials.at(-1)(sample);
+        window.trials.at(-1)({...sample, x:75, y:15, wheelX:-2, wheelY:3});
+    });
+    await dragTarget();
+    await steam.getByText("Dragging", {exact:true}).waitFor();
+    await steam.getByText("Scroll -2 / 3").waitFor();
+    assert.equal(await steam.locator(".target").evaluate(el=>el.style.left), "65%");
+    await steam.evaluate(()=>window.trials.at(-1)({kind:"cancelled"}));
+    await steam.getByText(/Test stopped/).waitFor();
+    await startTest();
+    await steam.waitForFunction(()=>window.trials.length === 2);
+    await steam.evaluate(() => {
+        window.trials[0]({kind:"cancelled"});
+        window.trials[1]({kind:"keyboard"});
+    });
+    await steam.getByRole("heading", {name:"Test keyboard"}).waitFor();
+    await steam.getByRole("button", {name:"q", exact:true}).click();
+    await steam.getByRole("button", {name:"Accept",exact:true}).click();
+    await steam.waitForFunction(()=>window.trials.length === 3);
+    assert.equal(await steam.locator("p.text").textContent(), "q");
+    await dragTarget();
+    await steam.evaluate(()=>window.nativeHidden());
+    await steam.waitForFunction(()=>window.stoppedTrials.length === 3);
+    assert.deepEqual(await steam.evaluate(()=>window.stoppedTrials),[1,2,3]);
+    await steam.evaluate(()=>window.nativeShow(++window.opening));
+    await steam.evaluate(()=>window.trials[2]({kind:"keyboard"}));
+    assert.equal(await steam.locator(".board,main .keys").count(),0);
+    await steam.getByRole("button", {name:"System",exact:true}).click();
+    await steam.getByRole("button", {name:/Controller shortcuts/}).click();
+    await steam.getByRole("button", {name:/Mouse Mode/}).click();
+    await steam.evaluate(()=>{window.unplugged=true});
+    await startTest();
+    await steam.getByText("Connect a controller to test Mouse Mode.").waitFor();
+    await steam.keyboard.press("Escape");
+    await steam.keyboard.press("Escape");
     // Match the Tauri channel contract without touching any real display.
     await steam.evaluate(() => {
         const api = window.__TAURI_INTERNALS__;
