@@ -4,6 +4,7 @@
     import KeyboardPanel from "./KeyboardPanel.svelte";
     import { MousePointer2 } from "@lucide/svelte";
     import AppIcon from "./AppIcon.svelte";
+    import PreviousSettings from "./PreviousSettings.svelte";
     import MouseMode from "./MouseMode.svelte";
     import DisplayDetails from "./DisplayDetails.svelte";
     import Appearance from "./Appearance.svelte";
@@ -1268,20 +1269,36 @@
         off: "Off",
     };
     type Activation = keyof typeof activationLabels;
-    const storedKey = localStorage.getItem("controller.activation");
-    let activation = $state<Activation>(
-        storedKey === "off" || storedKey === "chord" ? storedKey : "guide",
-    );
+    function storedActivation(): Activation {
+        const key = localStorage.getItem("controller.activation");
+        return key === "off" || key === "chord" ? key : "guide";
+    }
+    let activation = $state<Activation>(storedActivation());
     let swapAB = $state(localStorage.getItem("controller.swapAB") === "true");
     let swapXY = $state(localStorage.getItem("controller.swapXY") === "true");
     const thresholds = [8000, 12000, 16000, 19000, 22000, 25000, 28000];
     const limits = [500, 1000, 1500, 2000, 2500, 3000];
     function storedChoice(name: string, choices: number[], fallback: number) {
         const value = Number(localStorage.getItem(name));
-        return choices.includes(value) ? value : fallback;
+        const valid = Number.isInteger(value) && value >= choices[0] && value <= choices[choices.length - 1];
+        return valid && (choices !== limits || value % 100 === 0) ? value : fallback;
     }
     let deadzone = $state(storedChoice("controller.deadzone", thresholds, 19000));
     let holdMs = $state(storedChoice("controller.holdMs", limits, 2000));
+    function refreshImportedPreferences() {
+        profiles = load();
+        sounds = loadSounds();
+        activation = storedActivation();
+        deadzone = storedChoice("controller.deadzone", thresholds, 19000);
+        holdMs = storedChoice("controller.holdMs", limits, 2000);
+        if (!native || session.demo) return;
+        Promise.all([
+            invoke("configure_controls", { settings: { key: activation, deadzone, holdMs } }),
+            invoke("configure_sounds", { settings: $state.snapshot(sounds) }),
+            invoke("guide_display", { placement: placementValue() }),
+            invoke("set_side", { right: profile.side === "Right" }),
+        ]).catch(() => notify("Restart the overlay to reload your preferences."));
+    }
     let updatingKey = $state(false);
     async function setActivation(key: Activation, zone = deadzone, limit = holdMs) {
         if (updatingKey) return;
@@ -1982,12 +1999,12 @@
                         </button>
                     {/each}
                     {#if activation !== "off"}
-                        <button class="row" onclick={() => setActivation(activation, deadzone, limits[(limits.indexOf(holdMs) + 1) % limits.length])}>
+                        <button class="row" onclick={() => setActivation(activation, deadzone, limits.find(n => n > holdMs) ?? limits[0])}>
                             Maximum hold<small>{holdMs / 1000} s</small>
                         </button>
                     {/if}
                     <p>Ctrl + Alt + F10 also opens the overlay.</p>
-                    <button class="row" onclick={() => setActivation(activation, thresholds[(thresholds.indexOf(deadzone) + 1) % thresholds.length])}>
+                    <button class="row" onclick={() => setActivation(activation, thresholds.find(n => n > deadzone) ?? thresholds[0])}>
                         Stick deadzone<small>{Math.round(deadzone / 32767 * 100)}%</small>
                     </button>
                     <button class="row" onclick={() => go("Mouse Mode")}>
@@ -2021,6 +2038,11 @@
                                 onclick={() => cue(key)}><Play /></button>
                         </div>
                     {/each}
+                {:else if page === "Previous settings"}
+                    {#if !hidden}
+                        <PreviousSettings demo={session.demo} current={{profiles, activation, deadzone, holdMs, sounds}}
+                            {ask} refresh={refreshImportedPreferences}/>
+                    {/if}
                 {:else if page === "Preferences"}
                     <h2>{page}</h2>
                     <button class="row" onclick={() => go("Navigation sounds")}>
@@ -2063,6 +2085,9 @@
                     </button>
                     {#if startupError}<p role="alert">{startupError}</p>
                     {:else}<p>Start hidden at sign-in. Use the tray icon to show the overlay or exit.</p>{/if}
+                    <button class="row" onclick={() => go("Previous settings")}>
+                        <Copy />Previous settings<small>Import or restore</small><ChevronRight />
+                    </button>
                 {:else if page}
                     <h2>{page}</h2>
                     <button onclick={() => back()}>Back</button>

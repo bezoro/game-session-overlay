@@ -88,6 +88,14 @@ The test stays inside the overlay and never sends mouse actions or text to Windo
 
 System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.
 
+### Import previous settings
+
+System → Preferences → Previous settings reads the previous WPF files under `%LOCALAPPDATA%\Bezoro\GameSessionOverlay`. Check the proposed profiles and shared preferences, then choose Import a copy and confirm. A conflicting profile name gets a numeric suffix. Your active profile stays selected. A disabled Guide shortcut stays disabled. Ctrl + Alt + F10 and the tray remain available.
+
+The import copies layout, supported quick actions, complete audio presets, Guide hold time, stick deadzone and the master sound switch. Choose displays again in Guide display. Importing does not change live audio devices, Windows startup, launcher paths or the original files.
+
+Return here to restore the backup, including after a restart. Restoration replaces profiles and shared preferences with their pre-import values, including edits made since import. Keep settings and remove backup discards this recovery point. Review the current backup before another import.
+
 ### Windows integration
 
 Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location. The WPF scheduled task is managed separately.
