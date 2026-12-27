@@ -768,6 +768,11 @@ fn controller(w: WebviewWindow) {
             pads.configure(settings);
             if !active && settings.key == ActivationKey::Off {
                 pointer::consume(Instant::now(), None, false);
+                // Polling is paused. A hidden read must not remain pinned to
+                // a slot whose controller can disappear while shortcuts are off.
+                if connected.take().is_some() {
+                    ACTIVE_PAD.store(4, std::sync::atomic::Ordering::Release);
+                }
                 pads = Pads::default();
                 probe = Instant::now();
                 trigger_ready = false;

@@ -57,7 +57,7 @@ pub struct Session {
     recent: Vec<String>,
     steam: bool,
     elevated: Option<bool>,
-    controller: Option<String>,
+    controller: Option<battery::Reading>,
     access: Option<elevation::Offer>,
 }
 #[tauri::command]
@@ -94,7 +94,7 @@ pub async fn session() -> Result<Session, String> {
             opening: previous.map(Identity::key),
             recent,
             elevated,
-            controller: battery::current().map(|pad| pad.label().to_owned()),
+            controller: battery::current(),
         })
     })
     .await

@@ -24,7 +24,11 @@ export interface Session {
     recent?: string[];
     steam?: boolean;
     elevated: boolean | null;
-    controller: string | null;
+    controller: {
+        Slot: number;
+        Source: "XInputWireless" | "WiredOrVirtual" | "Unknown" | "ReadFailed";
+        Level: "Empty" | "Low" | "Medium" | "Full" | null;
+    } | null;
 }
 export interface Channel {
     members?: string[];
@@ -123,7 +127,7 @@ export function fixture() {
             recent: ["0", "2", "1"],
             generation: 0,
             elevated: false,
-            controller: "84%",
+            controller: { Slot: 0, Source: "XInputWireless", Level: "Full" } as const,
         },
         mixer: {
             channels: [70, 40, 85, 52].map((percent, pid) => ({

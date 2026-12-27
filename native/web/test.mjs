@@ -481,7 +481,7 @@ try {
                         ...window.client,
                     }],
                     foreground: window.gameId, opening: window.gameId,
-                    steam: !window.client, controller: "Full", demo: false, elevated: false,
+                    steam: !window.client, controller: { Slot: 0, Source: "XInputWireless", Level: "Full" }, demo: false, elevated: false,
                 };
                 if (cmd === "mixer") return {
                     channels: [{pid:1, id:"1", percent:70, active:true}],
@@ -722,7 +722,7 @@ try {
                 if (cmd === "session")
                     return {
                         generation: ++generation,
-                        controller: "Low",
+                        controller: { Slot: 0, Source: "XInputWireless", Level: "Low" },
                         windows: [],
                         foreground: null,
                         demo: false,
@@ -814,7 +814,7 @@ try {
     const steam = await browser.newPage();
     steam.setDefaultTimeout(2400);
     steam.on("pageerror", (e) => errors.push(e.message));
-    await steam.addInitScript(() => {
+    const steamFixture = () => {
         localStorage.setItem("profiles.v1", JSON.stringify({
             active: "Test",
             profiles: [{ name: "Test", side: "Left", scale: 100, accent: "#ffc038", quick: ["Game Bar"] }],
@@ -842,7 +842,7 @@ try {
                         generation: window.access ? window.opening : window.stalled ? 13 : 11,
                         access: window.access,
                         elevated: window.access?.kind === "return",
-                        controller: "Battery unavailable",
+                        controller: window.testPad === undefined ? { Slot: 0, Source: "WiredOrVirtual", Level: null } : window.testPad,
                         foreground: "game",
                         demo: false,
                         steam: window.detected !== false,
@@ -880,7 +880,44 @@ try {
                 if (cmd === "act") window.sent = args;
             },
         };
-    });
+    };
+    const pads = await browser.newPage();
+    pads.setDefaultTimeout(2600);
+    pads.on("pageerror", (e) => errors.push(e.message));
+    await pads.clock.install();
+    await pads.addInitScript(steamFixture);
+    await pads.goto(server.resolvedUrls.local[0]);
+    await pads.locator(".battery").waitFor();
+    const readPad = async (slot, level) => {
+        await pads.evaluate(async ({ slot, level }) => {
+            window.testPad = slot === null ? null : {
+                Slot: slot, Source: level ? "XInputWireless" : "ReadFailed", Level: level,
+            };
+            await window.nativePadChanged();
+        }, { slot, level });
+    };
+    const lowWarning = pads.getByText("Controller battery low");
+    await readPad(0, "Low");
+    await lowWarning.waitFor();
+    await pads.clock.fastForward(4000);
+    await readPad(0, null);
+    assert.equal((await pads.locator(".battery").textContent()).trim(), "");
+    await readPad(0, "Low");
+    assert.equal(await lowWarning.count(), 0);
+    await readPad(1, "Low");
+    await lowWarning.waitFor();
+    await pads.clock.fastForward(4000);
+    await readPad(1, "Empty");
+    await pads.getByText("Controller battery critical").waitFor();
+    await pads.clock.fastForward(4000);
+    await readPad(null, null);
+    assert.equal(await pads.locator(".battery").count(), 0);
+    await readPad(1, "Medium");
+    assert.equal((await pads.locator(".battery").textContent()).trim(), "Medium");
+    await readPad(1, "Low");
+    await lowWarning.waitFor();
+    await pads.close();
+    await steam.addInitScript(steamFixture);
     await steam.goto(server.resolvedUrls.local[0]);
     await steam.getByText("Steam Overlay", { exact: false }).first().waitFor();
     await steam.setViewportSize({ width: 558, height: 964 });
@@ -1030,7 +1067,7 @@ try {
     assert.equal((await steam.locator(".battery").textContent()).trim(), "");
     assert.equal(
         await steam.locator(".battery").getAttribute("title"),
-        "Battery unavailable",
+        "Battery unavailable. Windows reports a wired or virtual controller.",
     );
     assert.match(
         await steam.locator(".row").filter({ hasText: "XInput" }).textContent(),

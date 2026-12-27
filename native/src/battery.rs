@@ -41,10 +41,6 @@ impl Reading {
             level,
         }
     }
-
-    pub fn label(self) -> &'static str {
-        self.level.unwrap_or("Battery unavailable")
-    }
 }
 
 fn read(slot: u32) -> Option<Reading> {
@@ -100,9 +96,27 @@ mod tests {
             )),
             _ => None,
         };
-        assert_eq!(selected(4, slots).unwrap().label(), "Full");
-        assert_eq!(selected(2, slots).unwrap().label(), "Low");
+        assert_eq!(selected(4, slots).unwrap().level, Some("Full"));
+        assert_eq!(selected(2, slots).unwrap().level, Some("Low"));
         assert_eq!(selected(1, slots), None);
+    }
+
+    #[test]
+    fn wireless_levels_are_categories_for_the_specific_slot() {
+        for (level, label) in [
+            (BATTERY_LEVEL_EMPTY, "Empty"),
+            (BATTERY_LEVEL_LOW, "Low"),
+            (BATTERY_LEVEL_MEDIUM, "Medium"),
+            (BATTERY_LEVEL_FULL, "Full"),
+        ] {
+            for kind in [BATTERY_TYPE_ALKALINE, BATTERY_TYPE_NIMH] {
+                let pad = Reading::from_report(2, kind, level);
+                assert_eq!(
+                    serde_json::to_value(pad).unwrap(),
+                    serde_json::json!({"Slot":2,"Source":"XInputWireless","Level":label})
+                );
+            }
+        }
     }
 
     #[test]
@@ -127,7 +141,6 @@ mod tests {
                 BATTERY_LEVEL_FULL,
             ] {
                 let pad = Reading::from_report(0, kind, level);
-                assert_eq!(pad.label(), "Battery unavailable");
                 assert!(pad.level.is_none());
             }
         }

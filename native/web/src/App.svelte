@@ -169,15 +169,22 @@
         repeat: number,
         loading = false;
     let trail = $state<{ page: string; index: number; scroll: number }[]>([]);
-    let warnedLevel = "";
-    function checkBattery(level: string | null) {
-        if (level === "Low" || level === "Empty") {
-            if (warnedLevel !== level && !message) {
-                notify(level === "Low" ? "Controller battery low" : "Controller battery critical");
-                warnedLevel = level;
-            }
-        } else if (level !== "Battery unavailable") {
-            warnedLevel = "";
+    let batteryHint = $derived(
+        session.controller?.Level ??
+            (session.controller?.Source === "WiredOrVirtual"
+                ? "Battery unavailable. Windows reports a wired or virtual controller."
+                : "Battery unavailable"),
+    );
+    let warned: Session["controller"] = null;
+    function checkBattery(reading: Session["controller"]) {
+        const level = reading?.Level;
+        if (warned?.Slot !== reading?.Slot || level === "Medium" || level === "Full")
+            warned = null;
+        // A failed read is not evidence of recovery. Warn only once at each
+        // severity for the active pad, even if the provider briefly fails.
+        if ((level === "Low" || level === "Empty") && warned?.Level !== level && !message) {
+            notify(level === "Low" ? "Controller battery low" : "Controller battery critical");
+            warned = reading;
         }
     }
     function notify(s: unknown) {
@@ -1554,14 +1561,12 @@
             </div>{/if}
         {#if session.controller}<span
                 class="battery"
-                class:danger={["Low", "Empty"].includes(session.controller)}
+                class:danger={session.controller.Level === "Low" || session.controller.Level === "Empty"}
                 role="img"
-                aria-label={"Controller · " + session.controller}
-                title={session.controller}
+                aria-label={"Controller · " + batteryHint}
+                title={batteryHint}
             >
-                <Gamepad2 />{session.controller === "Battery unavailable"
-                    ? ""
-                    : session.controller}
+                <Gamepad2 />{session.controller.Level ?? ""}
             </span>{/if}
         <time>{clock}</time>
     </header>
@@ -2389,9 +2394,9 @@
                         </small><ChevronRight />
                     </button>
                     <h3>Controllers</h3>
-                    <div class="row">
+                    <div class="row" title={session.controller ? batteryHint : undefined}>
                         <Gamepad2 />XInput<small>
-                            {session.controller || "Disconnected"}
+                            {session.controller ? session.controller.Level ?? "Battery unavailable" : "Disconnected"}
                         </small>
                     </div>
                     <button class="row" onclick={() => go("Controller shortcuts")}>
