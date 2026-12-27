@@ -30,6 +30,8 @@ Record blocked hardware checks and continue independent work. Verify accessibili
 
 - [x] [Navigate while writing Windows volume](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r5060095669). With a simulated pending Windows write, Audio output to Advanced mixer used to restore 35% after 81% was confirmed. The fixed browser test retains 81%, retains mute across the same transition and accepts a subsequent external change to 62%.
 
+- [x] [Order group and member writes](https://github.com/bezoro/game-session-overlay/pull/26#discussion_r5063780354). The production browser test reproduced a delayed two-session write leaving one session at 35% while its slider showed 81%. Verify the final simulated levels for both write orders, a failed earlier group, coalesced slider steps and an unrelated application that remains adjustable.
+
 ### Next live session
 
 On `d48b175`, exiting Monster Hunter Wilds over Apollo triggered a delayed Steam Big Picture activation during cloud sync. Guide focus returned to the panel, confirmed by the user and the foreground window. A separate forced activation exercised automatic dismissal after a queue conflict. Retest Playnite separately. The user confirmed Game Bar opens. Its visibility over Apollo and the recipient of a shortcut during a focus change remain separate checks.

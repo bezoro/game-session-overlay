@@ -858,6 +858,67 @@ try {
         "desk",
     ]);
     await steam.getByText("Session", { exact: true }).first().click();
+    // Reproduce overlapping writes to the process and a single session. The
+    // mock records the final Windows state separately from optimistic values.
+    await steam.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        window.previousAudioApi = api.invoke;
+        window.levels = {desk:41, tv:54, chat:32};
+        window.writes = [];
+        window.blockAudio = true;
+        api.invoke = async (cmd,args) => {
+            if (cmd !== "change_volume") return window.previousAudioApi(cmd,args);
+            window.writes.push(args);
+            if (window.blockAudio) {
+                window.blockAudio = false;
+                await new Promise((resolve,reject) => {
+                    window.finishAudio = fail => fail ? reject("group unavailable") : resolve();
+                });
+            }
+            for (const id of args.ids) window.levels[id] = args.change.percent;
+            return args.change;
+        };
+    });
+    const sendLevel = (target, level) => steam.locator(target + " input").evaluate((slider, value) => {
+        slider.value = String(value);
+        slider.dispatchEvent(new Event("input", { bubbles:true }));
+    }, level);
+    const showMixer = async () => {
+        await steam.getByText("Apps", {exact:true}).first().click();
+        await steam.getByText("Advanced mixer", {exact:true}).click();
+    };
+    const showSession = () => steam.getByText("Session", {exact:true}).first().click();
+    await sendLevel(".strip .volume", 35);
+    await showMixer();
+    await sendLevel('[data-channel="desk"]', 70);
+    await sendLevel('[data-channel="desk"]', 81);
+    await sendLevel('[data-channel="chat"]', 46);
+    assert.equal(await steam.locator('[data-channel="desk"] input').inputValue(), "81");
+    await steam.waitForFunction(() => window.levels.chat === 46);
+    await steam.evaluate(()=>window.finishAudio(false));
+    const liveLevels = () => steam.evaluate(()=>window.levels);
+    await steam.waitForFunction(() => window.levels.tv === 35 && window.writes.length >= 3);
+    assert.deepEqual(await liveLevels(), {desk:81,tv:35,chat:46});
+    assert.equal(await steam.evaluate(()=>window.writes.length),3);
+    await steam.evaluate(()=>{window.blockAudio=true;window.writes=[];});
+    await sendLevel('[data-channel="desk"]', 63);
+    await showSession();
+    await sendLevel(".strip .volume", 20);
+    await sendLevel(".strip .volume", 51);
+    await steam.evaluate(()=>window.finishAudio(false));
+    await steam.waitForFunction(()=>window.levels.tv === 51);
+    assert.deepEqual(await liveLevels(), {desk:51,tv:51,chat:46});
+    assert.equal(await steam.evaluate(()=>window.writes.length),2);
+    // Failure of the old write must not discard a valid individual adjustment.
+    await steam.evaluate(()=>{window.blockAudio=true;window.writes=[];});
+    await sendLevel(".strip .volume", 40);
+    await showMixer();
+    await sendLevel('[data-channel="tv"]', 75);
+    await steam.evaluate(()=>window.finishAudio(true));
+    await steam.waitForFunction(()=>window.levels.tv === 75);
+    assert.deepEqual(await liveLevels(), {desk:51,tv:75,chat:46});
+    await steam.evaluate(()=>{ window.__TAURI_INTERNALS__.invoke = window.previousAudioApi; });
+    await showSession();
     await steam.keyboard.press("y");
     assert.deepEqual(await steam.evaluate(() => window.sent), {
         id: "game",

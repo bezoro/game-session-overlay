@@ -846,11 +846,13 @@
     let audioRevision = 0;
     let playbackRevision = 0;
     let playbackPending: number | null = null;
-    const pending = new Map<string, { percent: number } | { muted: boolean }>();
+    type VolumeChange = { percent: number } | { muted: boolean };
+    type VolumeWrite = { channel: Channel; ids: string[]; change: VolumeChange };
+    const pending = new Map<string, VolumeWrite[]>();
     const writing = new Set<string>();
     async function adjust(
         c: Channel,
-        change: { percent: number } | { muted: boolean },
+        change: VolumeChange,
     ) {
         const master = c === playbackDevices?.master;
         if (master && changingOutput) return;
@@ -865,27 +867,44 @@
         const started = epoch;
         const current = () => started === epoch && token === session.generation && !hidden;
         audioRevision++;
-        const key = JSON.stringify([started, token, master, c.id, "percent" in change]);
-        pending.set(key, change);
-        if (writing.has(key)) return;
+        // Groups are built from the exact sessions of one process. Serialize
+        // that process's writes per property, even across mixer routes. Never
+        // derive the native targets again after a request has been queued.
+        const owner = master || !c.pid ? c.id : c.pid;
+        const key = JSON.stringify([started, token, master, owner, "percent" in change]);
+        const write = { channel: c, ids, change };
+        const waiting = pending.get(key);
+        if (waiting) {
+            // A later group can replace a pending member, but a single member
+            // cannot cancel a group that still needs to update other sessions.
+            for (let i = waiting.length - 1; i >= 0; i--) {
+                if (waiting[i].ids.every(id => ids.includes(id))) waiting.splice(i, 1);
+            }
+            waiting.push(write);
+            return;
+        }
+        const queue = [write];
+        pending.set(key, queue);
         writing.add(key);
         try {
-            while (pending.has(key) && current()) {
-                const next = pending.get(key)!;
-                pending.delete(key);
-                const result = master
-                    ? await desktop.master(c.id, next, token)
-                    : await desktop.set(ids, next, token);
-                if (current() && !pending.has(key))
-                    Object.assign(
-                        c,
-                        "percent" in next
-                            ? { percent: result.percent }
-                            : { muted: result.muted },
-                    );
+            while (queue.length && current()) {
+                const next = queue.shift()!;
+                try {
+                    const result = master
+                        ? await desktop.master(next.channel.id, next.change, token)
+                        : await desktop.set(next.ids, next.change, token);
+                    if (current() && !queue.some(w => w.ids.includes(next.channel.id)))
+                        Object.assign(
+                            next.channel,
+                            "percent" in next.change
+                                ? { percent: result.percent }
+                                : { muted: result.muted },
+                        );
+                } catch (e) {
+                    if (current() && !queue.some(w => next.ids.every(id => w.ids.includes(id))))
+                        notify(e);
+                }
             }
-        } catch (e) {
-            if (current()) notify(e);
         } finally {
             pending.delete(key);
             writing.delete(key);
