@@ -1,23 +1,18 @@
 # Game Session Overlay for Windows
 
-Use PowerShell 7 and the repository SDK for versioned development builds. After building the web assets, run `./build-dev.ps1` for each commit. System → About and Windows product metadata use the same GitVersion core and short commit. Plain Cargo builds without a version stamp show an unversioned build.
+Use PowerShell 7.4 or later and the repository SDK for versioned development builds. After building the web assets, run `./build-dev.ps1` for each commit. System → About and Windows product metadata use the same GitVersion core and short commit. Plain Cargo builds without a version stamp show an unversioned build.
 
 Follow the [prioritized roadmap](PARITY.md#next-milestones), including [Mouse Mode](PARITY.md#mouse-mode) and the [gallery](PARITY.md#screenshot-gallery-by-game). See the [WPF reference checks](PARITY.md#wpf-reference-checks) for coverage and TV tests.
 
 Version 1.0 ships the Rust/Tauri application and native automation tools only. It starts with its own settings. WPF settings and profiles are never read, converted or deleted. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
 
 ```powershell
-Set-Location web
-npm ci
-npm run check
-npm run build
-node test.mjs
-Set-Location ..
-cargo test --workspace --locked
 dotnet tool restore
-./build-dev.ps1
+./verify.ps1
 ./target/debug/game-session-overlay.exe --demo
 ```
+
+The verification script uses the pinned Rust toolchain, npm and Cargo lockfiles, production frontend, Chrome tests, Rust tests and Windows version checks. Use `-Release` for optimized binaries. Add `-OfflineCheck` on a machine with automation disabled to verify the CLI and the MCP handshake. `-ReportDirectory <path>` writes a compact JSON report. Add `-Screenshots` to include the three tabs. The Windows workflow supplies the existing build identity and keeps the native executables out of retained artifacts.
 
 The workspace also builds [gso.exe for the CLI and MCP](AUTOMATION.md). The standard native host accepts local commands only when started with `--automation`. Use the same output directory for both executables.
 

@@ -6,8 +6,10 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [cli, pid, mode] = process.argv.slice(2);
-assert.ok(cli && Number.isInteger(Number(pid)) && ["demo", "interactive", "persisted", "live"].includes(mode));
+const [cli, identity, mode] = process.argv.slice(2);
+const offline = mode === "offline";
+const pid = offline ? 0 : Number(identity);
+assert.ok(cli && Number.isInteger(pid) && ["demo", "interactive", "persisted", "live", "offline"].includes(mode));
 
 function command(...args) {
     const child = spawnSync(cli, args, { encoding:"utf8", windowsHide:true, timeout:8500 });
@@ -22,15 +24,19 @@ function command(...args) {
 let initial;
 for (let attempt = 0; attempt < 100; attempt++) {
     initial = command("status");
-    if (initial.Outcome !== "Unavailable") break;
+    if (offline || initial.Outcome !== "Unavailable") break;
     await delay(100);
 }
-assert.equal(initial.Outcome, "Snapshot", initial.Reason);
 const state = initial.Snapshot;
-assert.equal(state.Pid, Number(pid));
-assert.equal(state.Visible, false);
-assert.equal(state.Route, "Hidden");
-assert.equal(state.Demo, mode !== "live");
+if (offline) {
+    assert.equal(initial.Outcome, "Unavailable", "Run this check without an automation host.");
+} else {
+    assert.equal(initial.Outcome, "Snapshot", initial.Reason);
+    assert.equal(state.Pid, pid);
+    assert.equal(state.Visible, false);
+    assert.equal(state.Route, "Hidden");
+    assert.equal(state.Demo, mode !== "live");
+}
 const server = spawn(cli, ["mcp"], { stdio:["pipe","pipe","inherit"], windowsHide:true });
 const exited = once(server, "exit");
 const lines = createInterface({ input:server.stdout })[Symbol.asyncIterator]();
@@ -65,12 +71,17 @@ async function tool(name, args = {}) {
 async function check() {
     const init = await rpc("initialize", {protocolVersion:"2025-11-25", capabilities:{},
         clientInfo:{name:"native-verification", version:"1"}});
-    assert.equal(init.serverInfo.version, state.Version);
+    assert.equal(init.serverInfo.version, offline ? identity : state.Version);
     write("notifications/initialized", {});
     const names = (await rpc("tools/list", {})).tools.map(t => t.name).sort();
     assert.deepEqual(names, ["get_status", "list_actions", "list_targets", "get_trace", "get_result",
         "cancel_action", "execute_action", "get_media", "get_audio", "get_controller"].sort());
     assert.deepEqual(await tool("get_status"), initial);
+    if (offline) {
+        assert.equal((await tool("execute_action", { actionId:"overlay-show" })).Outcome, "Unavailable");
+        console.log("Offline CLI, MCP handshake, discovery and refusal passed.");
+        return;
+    }
     const actions = await tool("list_actions");
     assert.deepEqual(command("actions"), actions);
     assert.ok(actions.Snapshot.Actions.some(a=>a.Id === "profile:Desktop"));
