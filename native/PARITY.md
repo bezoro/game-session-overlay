@@ -123,9 +123,24 @@ Plan for System → Appearance. Every operation, including naming, file selectio
 
 ### Before replacing the installed overlay
 
-- [ ] **Performance.** Measure the host and WebView2 processes together after feature completion. Record idle CPU and memory while hidden, cold and warm opening latency, and memory after repeated open/close and gallery browsing. Investigate sustained growth or input delays before tuning caches.
+- [ ] **Performance.** Repeat the measurements below on the packaged build after a real game session and repeated 4K gallery browsing. Investigate sustained growth and input delays before tuning caches.
 - [ ] **Installation and identity.** Carry Game Session Overlay branding and the GitVersion identity from System → About and Copy build info through packaging, diagnostics and updates. Preserve the Start with Windows choice when moving from the portable shortcut. Test opt-out, upgrade and rollback with the legacy startup task present. Ensure only one Guide listener runs.
-- [ ] **CI storage.** Compare artifact sizes with the earlier roughly 170 MB per run. Keep routine checks lean and retain the diagnostics and installer evidence needed for testing and rollback.
+- [x] **CI storage.** The [earlier run](https://github.com/bezoro/game-session-overlay/actions/runs/49050488607) retained 175,922,543 bytes of package data plus 771,142 bytes of reports. Three subsequent checks on main retained only 770,772 to [771,478 bytes](https://github.com/bezoro/game-session-overlay/actions/runs/50425101083) each. Keep full packages opt-in for validation.
+
+#### Hidden startup and opening measurements
+
+Compared development builds of `0a7e372` with and without suspending the WebView at hidden startup. Launched with `--demo --startup --diagnostics` on the same desktop using separate test data directories. Counted the host and all its WebView2 children. The table reports the last sample after three 4-second intervals and a repeat in reverse order after four 5-second intervals. One extra WebView2 child appeared in the second reference run. The sum of working sets can include shared pages more than once. Private bytes are committed memory, not resident RAM.
+
+| Run | Processes | Private MiB | Working sets MiB | CPU % of one core across intervals |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 7 | 166.0 | 380.7 | 0 |
+| Suspended | 7 | 159.9 | 320.1 | 1.12–3.34 |
+| Suspended, repeat | 7 | 154.2 | 303.5 | 0 |
+| Original, repeat | 8 | 181.8 | 403.3 | 0–1.81 |
+
+With `--demo --startup --verify` on a 1920 × 1080 display, startup suspension and all three post-hide suspensions succeeded. The first frame callback arrived 72 ms after the first open request, followed by 21, 18 and 18 ms. Native and WebView focus were confirmed on each opening. Initial process startup and physical display latency are separate.
+
+In a separate Chrome run, 40 gallery open, view, page and close cycles with fixture data retained 724 DOM nodes and 29 event listeners from the first cycle onward. After garbage collection the JS heap changed from 3.98 to 4.22 MB between cycles 10 and 40. This does not measure native image decoding or long-session GPU use.
 
 ### Deferred and excluded work
 
@@ -173,7 +188,7 @@ Exclude the setup wizard, navigation vibration, custom panel images, separate gr
 | [ ] First launch | New | Start with usable defaults and expose preferences directly in System. Preserve migrated activation and sound choices. |
 | [ ] Support accessible appearance | Partial | [Styles](web/src/style.css) include forced colors and reduced motion. Check focus visibility, labels, text overflow, both sides and all four scales from the TV. Restore light mode and saved motion preferences. See the [controller-first theme editor](#controller-first-theme-editor). |
 | [ ] Report controller state | Partial | [Polling](src/main.rs) tracks the active slot. [Battery](src/desktop.rs) reports categories or unavailable. Test two pads, reconnect, wired, Bluetooth and a forwarded virtual pad. Verify active-slot tracking, low-battery warnings and recovery. Show unknown when the stream exposes no physical battery data. |
-| [ ] Navigation sounds | Missing | Keep optional [sound feedback](../src/ApolloOverlay/Feedback/). Verify the [four initial cues](#navigation-sounds) with controller, keyboard and mouse. |
+| [ ] Navigation sounds | Partial | Keep optional [sound feedback](../src/ApolloOverlay/Feedback/). Verify the [four initial cues](#navigation-sounds) with controller, keyboard and mouse. |
 | [ ] Start and recover | Partial | [Host](src/main.rs) supports hidden startup and hotkeys. The native host routes repeat launches through a session-local event. Tray controls and per-user Startup shortcut management are available. Automatic repair after relocating the portable executable remains pending. Verify second launch, opt-out, startup recovery and exit without duplicate Guide listeners. |
 | [ ] Essential automation | Missing | Prioritize show, hide, status, profile selection, core session actions, diagnostics and test automation. Share one [contract](../src/ApolloOverlay/Automation/AutomationProtocol.cs) across [CLI](../docs/cli.md) and [MCP](../docs/mcp.md). Verify both clients, access controls, cancellation and results while hidden and across routes. Document compatibility gaps before retiring WPF. |
 | [ ] Diagnose failures | Partial | Preview diagnostics write a local session log. Compare [production diagnostics](../docs/diagnostics.md), bounded command traces, privacy and failure reporting. Verify recovery with a locked or unwritable log directory. |

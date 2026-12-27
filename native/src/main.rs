@@ -926,7 +926,11 @@ fn start_host(window: WebviewWindow) {
     std::thread::spawn(move || controller(b));
     if let Some(destination) = restart::destination() {
         open(&window, destination, None);
-    } else if !flag("--startup") {
+    } else if flag("--startup") {
+        // The hidden first launch skips finish_hide. Apply the same memory
+        // target after the WebView has handed off the user's input settings.
+        budget(&window, true);
+    } else {
         open(&window, Destination::Foreground, None);
     }
     let host = window.clone();
