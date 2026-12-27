@@ -75,7 +75,7 @@ pub async fn session() -> Result<Session, String> {
             history.retain(|id| windows.iter().any(|w| &w.id == id));
             history.clone()
         };
-        let card = targets::card_target(&windows, previous);
+        let card = automation::card(&windows, previous);
         let foreground = card.map(|t| t.id.clone());
         let steam = card.is_some_and(|t| steam::loaded(t.identity));
         let elevated = targets::own_elevation();
@@ -188,7 +188,7 @@ pub async fn act(
             .find(|w| w.id == id)
             .ok_or("Window no longer available.")?;
         if shortcut
-            && targets::card_target(&windows, *PREV.lock().unwrap()).map(|c| c.identity)
+            && automation::card(&windows, *PREV.lock().unwrap()).map(|c| c.identity)
                 != Some(t.identity)
         {
             return Err("Session target changed.".into());

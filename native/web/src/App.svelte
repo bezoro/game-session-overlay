@@ -370,6 +370,7 @@
         modal = text;
         confirm = action;
         popup.showModal();
+        dialogOpen = true;
         focusFirst("dialog");
     }
     function removeProfile(name: string) {
@@ -662,7 +663,57 @@
         }
         hide();
     }
-    async function show(token = 0, fromPad = false) {
+    let dialogOpen = $state(false);
+    let automation = $state(false);
+    function panelInfo() {
+        return {
+            token: openingToken,
+            route: hidden ? "Hidden" : page || tabs[tab],
+            current: profiles.active,
+            profiles: profiles.profiles.map(p => p.name),
+            busy: !hidden && (picker || restarting || changingOutput || startupBusy ||
+                dialogOpen || page === "Display details" || page === "Mouse Mode" || page === "Keyboard" || page === "Appearance" ||
+                !!draft || (page === "Edit profile" && profileName !== profile.name)),
+        };
+    }
+    $effect(() => {
+        if (automation && !hidden) {
+            const panel = panelInfo();
+            void invoke("automation_panel", { panel }).catch(notify);
+        }
+    });
+    async function nativeAutomation(id: string) {
+        const opening = epoch;
+        const panel = panelInfo();
+        const blocked = () => !hidden && (popup.open || panelInfo().busy || writing.size > 0);
+        const request = await invoke<[string, number] | null>("automation_claim", {
+            id, busy: blocked(), panel,
+        });
+        if (!request) return;
+        const [name, expires] = request;
+        let stored: string | null = null;
+        try {
+            if (opening !== epoch || panel.route !== panelInfo().route ||
+                panel.current !== profiles.active || blocked() || Date.now() >= expires ||
+                !profiles.profiles.some(p => p.name === name)) return;
+            // Persist before changing the active profile in memory. A failed
+            // storage write must leave the panel and its display rules intact.
+            localStorage.setItem("profiles.v1", JSON.stringify({ ...profiles, active: name }));
+            stored = JSON.parse(localStorage.getItem("profiles.v1") || "null")?.active;
+            if (stored !== name) return;
+            profiles.active = name;
+            profileName = name;
+            await invoke("guide_display", { placement: placementValue() });
+            if (!hidden) await invoke("set_side", { right: profile.side === "Right" });
+        } catch (error) {
+            stored = null;
+            if (!hidden) notify(error);
+        } finally {
+            await invoke("automation_applied", { id, stored });
+        }
+    }
+    async function show(token = 0, fromPad = false, automate = false) {
+        automation = automate;
         openingToken = token;
         pad = fromPad;
         pointer = false;
@@ -1394,6 +1445,7 @@
         time();
         Object.assign(window, {
             nativeShow: show,
+            nativeAutomation,
             nativeHidden: markHidden,
             nativeOutside,
             nativeKey: controller,
@@ -1406,7 +1458,7 @@
         if (native) {
             invoke("dismiss_on_click", {enabled: dismissOutside}).catch(notify);
             invoke("configure_sounds", { settings: $state.snapshot(sounds) }).catch(notify)
-                .then(() => invoke("ready", { placement: placementValue(), settings: { key: activation, deadzone, holdMs } })).catch(notify);
+                .then(() => invoke("ready", { panel: panelInfo(), placement: placementValue(), settings: { key: activation, deadzone, holdMs } })).catch(notify);
         } else show();
         const interval = setInterval(() => {
             time();
@@ -2424,7 +2476,7 @@
         </button>
     </footer>
     {#if message}<aside role="status">{message}</aside>{/if}
-    <dialog onclose={()=>{if(!popup.open)recovery=false}} bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
+    <dialog onclose={()=>{dialogOpen=popup.open;if(!popup.open)recovery=false}} bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
         <h2 id="dialog-title">{modal}</h2>
         {#if detail}<p id="dialog-detail">{detail}</p>{/if}
         <div class="pair">

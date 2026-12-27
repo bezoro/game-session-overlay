@@ -399,6 +399,64 @@ try {
     assert.equal(await animation(), "slide");
     await p.evaluate(() => window.nativeShow(0, true));
     assert.equal(await animation(), "none");
+    // Session automation remains independent of tabs. A late profile claim
+    // cannot overwrite a user's navigation, a new opening or blocked edits.
+    const control = await browser.newPage({ reducedMotion: "reduce" });
+    control.setDefaultTimeout(2700);
+    control.on("pageerror", (e) => errors.push(e.message));
+    await control.addInitScript(() => {
+        window.isTauri = true;
+        window.__TAURI_INTERNALS__ = {
+            async invoke(command, args) {
+                if (command === "ready") {
+                    window.initialPanel = args.panel;
+                    return window.nativeShow(5, false, true);
+                }
+                if (command === "session") return { demo: true };
+                if (command === "automation_panel") window.panel = args.panel;
+                if (command === "automation_claim") {
+                    window.claim = args;
+                    if (args.busy) return null;
+                    if (args.id === "late")
+                        await new Promise(resolve => { window.resumeClaim = resolve; });
+                    return [window.requestName, Date.now() + (args.id === "expired" ? -1 : 1000)];
+                }
+                if (command === "automation_applied") window.receipt = args;
+                return null;
+            },
+        };
+    });
+    await control.goto(server.resolvedUrls.local[0]);
+    await control.locator(".hero").waitFor();
+    assert.equal(await control.evaluate(() => window.initialPanel.route), "Hidden");
+    const tabByName = async (name) => {
+        await control.getByRole("button", { name, exact:true }).first().click();
+        await control.waitForFunction(route => window.panel.route === route, name);
+    };
+    const profileRequest = (name, id = "profile") => control.evaluate(async ([value, ticket]) => {
+        window.requestName = value;
+        await window.nativeAutomation(ticket);
+        return window.receipt?.stored;
+    }, [name, id]);
+    await tabByName("Apps");
+    assert.equal(await profileRequest("Desktop"),"Desktop");
+    assert.equal(await control.evaluate(() => window.panel.route), "Apps");
+    await tabByName("System");
+    assert.equal(await profileRequest("Living room"), "Living room");
+    assert.equal(await profileRequest("Desktop","expired"), null);
+    assert.equal(await profileRequest("Missing"), null);
+    const delayed = profileRequest("Desktop","late");
+    await control.waitForFunction(() => !!window.resumeClaim);
+    await tabByName("Session");
+    await control.evaluate(() => window.resumeClaim());
+    assert.equal(await delayed, null);
+    await control.locator("header .profile").click();
+    await profileRequest("Desktop");
+    assert.equal(await control.evaluate(() => window.claim.busy), true);
+    await control.keyboard.press("Escape");
+    assert.equal(await control.evaluate(() => JSON.parse(localStorage.getItem("profiles.v1")).active), "Living room");
+    await control.close();
+
     const titlePage = await browser.newPage();
     await titlePage.addInitScript(() => {
         window.isTauri = true;

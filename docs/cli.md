@@ -1,5 +1,7 @@
 # Overlay CLI
 
+For the Rust/Tauri preview, use the [native CLI instructions](../native/AUTOMATION.md). The rest of this page describes the existing WPF distribution.
+
 `gso.cmd` and `ApolloOverlay.Cli.exe` ship with the installed app and communicate with the running instance, including while it is hidden. They do not start or elevate the GUI, retry requests, or accept arbitrary keys, executable paths or scripts.
 
 Run `gso mcp` to start the [local MCP server](mcp.md).

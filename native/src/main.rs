@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod artwork;
+mod automation;
 mod battery;
 mod captures;
 mod cursor;
@@ -362,7 +363,10 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     *OPEN.lock().unwrap() = Some((start, from_pad));
     outside::visible(true);
     let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
-    let _ = w.eval(format!("window.nativeShow({generation},{from_pad})"));
+    let _ = w.eval(format!(
+        "window.nativeShow({generation},{from_pad},{})",
+        automation::enabled()
+    ));
 }
 #[tauri::command]
 fn conceal(window: WebviewWindow) {
@@ -885,7 +889,12 @@ fn controller(w: WebviewWindow) {
     }
 }
 #[tauri::command]
-fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>) {
+fn ready(
+    window: WebviewWindow,
+    placement: Placement,
+    settings: Option<Controls>,
+    panel: automation::Panel,
+) {
     configure_controls(settings.unwrap_or_default());
     guide_display(placement);
     static READY: OnceLock<()> = OnceLock::new();
@@ -906,6 +915,7 @@ fn ready(window: WebviewWindow, placement: Placement, settings: Option<Controls>
         });
         return;
     }
+    automation::start(&window, panel);
     start_host(window)
 }
 
@@ -1049,6 +1059,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready,
+            automation::automation_panel,
+            automation::automation_claim,
+            automation::automation_applied,
             desktop::type_text,
             desktop::capture_display,
             artwork::artwork,

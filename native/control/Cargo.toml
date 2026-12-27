@@ -1,0 +1,15 @@
+[package]
+name = "gso-control"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt"] }
+windows-core = "0.62.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security_Authorization", "Win32_System_Pipes",
+    "Win32_System_Threading", "Win32_Storage_FileSystem"
+] }

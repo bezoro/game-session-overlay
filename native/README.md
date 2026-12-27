@@ -13,11 +13,13 @@ npm run check
 npm run build
 node test.mjs
 Set-Location ..
-cargo test --locked
+cargo test --workspace --locked
 dotnet tool restore
 ./build-dev.ps1
 ./target/debug/game-session-overlay.exe --demo
 ```
+
+The workspace also builds [gso.exe for the CLI and MCP](AUTOMATION.md). The standard native host accepts local commands only when started with `--automation`. Use the same output directory for both executables.
 
 The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing directory to capture the three tabs with test data.
 

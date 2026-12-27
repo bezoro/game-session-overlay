@@ -1,5 +1,7 @@
 # Local MCP server
 
+For the Rust/Tauri preview, use the [native MCP instructions](../native/AUTOMATION.md). The rest of this page describes the existing WPF distribution.
+
 Game Session Overlay ships a Model Context Protocol server over standard input and output. Configure a local MCP client to launch the installed `ApolloOverlay.Cli.exe` with the argument `mcp`. Run the client in the same Windows session, logon, and elevation level as the overlay. The overlay can stay hidden. Offline log reads and exports also work when the overlay is closed.
 
 ```json
