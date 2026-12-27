@@ -4,7 +4,7 @@ Use PowerShell 7 and the repository SDK for versioned development builds. After 
 
 Follow the [prioritized roadmap](PARITY.md#next-milestones), including [Mouse Mode](PARITY.md#mouse-mode) and the [gallery](PARITY.md#screenshot-gallery-by-game). See the [WPF reference checks](PARITY.md#wpf-reference-checks) for coverage and TV tests.
 
-This work-in-progress host runs alongside the WPF project. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
+Version 1.0 ships the Rust/Tauri application and native automation tools only. It starts with its own settings. WPF settings and profiles are never read, converted or deleted. Build from this directory with Rust MSVC, Windows SDK, WebView2 and Node installed.
 
 ```powershell
 Set-Location web
@@ -24,7 +24,7 @@ The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing dire
 Omit --demo to use real Windows applications, audio and playback. Window actions and volume changes then affect the desktop. Ctrl+Alt+F10 toggles visibility and Ctrl+Alt+F11 exits. Use --guide only when another overlay does not own the controller shortcut. The --verify flag cycles visibility and records timing beside the executable. Pair it with --demo for UI verification.
 
 Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
-Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes. The WPF application remains separate.
+Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes.
 
 Use --startup --guide to start hidden and open on Guide release. Add --diagnostics to append controller availability, focus and timing events to session.log beside the executable without cycling visibility.
 
@@ -64,7 +64,7 @@ Select the cover in Session to view Windows media sessions. Choose a player to k
 
 ### Screenshots
 
-Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to browse the current game or All screenshots, twelve per page. Captures without a verified game on the selected display use the Desktop album. Deleting an image requires confirmation and uses the Recycle Bin. WPF history is unchanged. Protected content and exclusive fullscreen applications may produce blank images.
+Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to browse the current game or All screenshots, twelve per page. Captures without a verified game on the selected display use the Desktop album. Deleting an image requires confirmation and uses the Recycle Bin. Protected content and exclusive fullscreen applications may produce blank images.
 
 ### Controller keyboard and battery
 
@@ -92,17 +92,9 @@ System → Controller shortcuts stores the activation button and face button lay
 
 Open System → Appearance → Library. Export theme saves the current draft in Documents → Game Session Overlay Themes. Import theme shows the name, color samples and filename for up to 128 recent JSON files of at most 16 KiB each. Invalid themes cannot be selected. Preview a theme and choose Apply to save it. A duplicate name receives a numeric suffix. Back cancels a pending read. Press F9 or hold X + Y to recover readable defaults.
 
-### Import previous settings
-
-System → Preferences → Previous settings reads the previous WPF files under `%LOCALAPPDATA%\Bezoro\GameSessionOverlay`. Check the proposed profiles and shared preferences, then choose Import a copy and confirm. A conflicting profile name gets a numeric suffix. Your active profile stays selected. A disabled Guide shortcut stays disabled. Ctrl + Alt + F10 and the tray remain available.
-
-The import copies layout, supported quick actions, complete audio presets, Guide hold time, stick deadzone and the master sound switch. Choose displays again in Guide display. Importing does not change live audio devices, Windows startup, launcher paths or the original files.
-
-Return here to restore the backup, including after a restart. Restoration replaces profiles and shared preferences with their pre-import values, including edits made since import. Keep settings and remove backup discards this recovery point. Review the current backup before another import.
-
 ### Windows integration
 
-Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location. The WPF scheduled task is managed separately.
+Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location.
 
 On a monitor change, the host verifies physical bounds before showing the panel and again when applying the profile side. Diagnostics report the detected screen and actual panel rectangle.
 

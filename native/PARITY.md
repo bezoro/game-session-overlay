@@ -4,9 +4,17 @@ Compare WPF on main at `ed760f2` with the Rust/Tauri preview at `76794c2`. This 
 
 **Present** means a real implementation exists for the named action. **Partial** means at least one behavior differs. **Missing** means the preview lacks the workflow. **New** identifies a design addition outside WPF parity. Check a box only after the acceptance check passes and record the build, environment and result. A checked implementation does not establish compatibility with every game.
 
+## Version 1.0 scope
+
+Version 1.0 replaces WPF completely. The product consists of the Rust/Tauri host, the Svelte interface and native tools. A fresh installation starts with native defaults. Existing native profiles remain native. WPF profiles, settings, scheduled tasks, automation endpoints and update history stay outside the new product. Leave user files untouched.
+
+- [ ] Remove the WPF application, C# clients, legacy projects, tests and packaging from the release tree at the 1.0 cut. Preserve historical references in Git.
+- [ ] Build, install and use the native host, CLI and MCP on a clean Windows machine without a WPF installation or a .NET runtime. Exercise native-only repair, update, rollback and uninstall. Keep a single Guide listener.
+- [ ] Verify that native startup, settings, diagnostics and automation work without reading a previous installation or falling back to a WPF process.
+
 ## Next milestones
 
-Work from the top down. P0 protects control of the session. P1 adds tools for playing from the couch. P2 covers personalization. Use the WPF tables as reference checks, not a second queue. Full parity is not required. Preserve existing contracts and settings through migration.
+Work from the top down. P0 protects control of the session. P1 adds tools for playing from the couch. P2 covers personalization. The historical behavior tables are reference material. Prioritize the native 1.0 acceptance checks.
 
 | Order | Priority | Work | Acceptance criterion |
 | --- | --- | --- | --- |
@@ -18,7 +26,7 @@ Work from the top down. P0 protects control of the session. P1 adds tools for pl
 | 6 | P1 | [Manual HDR](#windows-hdr-per-display) | Switch and recover on one supported display without affecting others. |
 | 7 | P2 | [Navigation sounds](#navigation-sounds) | Four cues and independent mute choices work across restarts. |
 | 8 | P2 | [Themes](#controller-first-theme-editor), profiles and layout | Customize, switch and recover a theme by controller alone. |
-| 9 | Release | [Distribution](#before-replacing-the-installed-overlay) | Verify essential CLI/MCP operations, performance, migration, installation and rollback before replacing WPF. |
+| 9 | Release | [Distribution](#before-replacing-the-installed-overlay) | Verify native CLI/MCP operations, performance, clean installation, update and rollback for 1.0. |
 
 Record blocked hardware checks and continue independent work. Verify accessibility and controller navigation at each step.
 
@@ -124,7 +132,7 @@ Plan for System → Appearance. Every operation, including naming, file selectio
 ### Before replacing the installed overlay
 
 - [ ] **Performance.** Repeat the measurements below on the packaged build after a real game session and repeated 4K gallery browsing. Investigate sustained growth and input delays before tuning caches.
-- [ ] **Installation and identity.** Carry Game Session Overlay branding and the GitVersion identity from System → About and Copy build info through packaging, diagnostics and updates. Preserve the Start with Windows choice when moving from the portable shortcut. Test opt-out, upgrade and rollback with the legacy startup task present. Ensure only one Guide listener runs.
+- [ ] **Installation and identity.** Carry Game Session Overlay branding and the GitVersion identity from System → About and Copy build info through packaging, diagnostics and updates. Preserve the Start with Windows choice when moving from the portable shortcut. Test opt-out, upgrade and rollback with only native artifacts. Ensure only one Guide listener runs.
 - [x] **CI storage.** The [earlier run](https://github.com/bezoro/game-session-overlay/actions/runs/49050488607) retained 175,922,543 bytes of package data plus 771,142 bytes of reports. Three subsequent checks on main retained only 770,772 to [771,478 bytes](https://github.com/bezoro/game-session-overlay/actions/runs/50425101083) each. Keep full packages opt-in for validation.
 
 #### Hidden startup and opening measurements
@@ -179,18 +187,17 @@ Exclude the setup wizard, navigation vibration, custom panel images, separate gr
 | [ ] Capture screenshots | Partial | See [Screenshot gallery by game](#screenshot-gallery-by-game). WPF capture history remains separate. Verify selected display, no overlay in the image, gallery navigation and image preview. |
 | [ ] Enter text from the couch | Partial | Verify the controller keyboard, Windows OSK fallback and [targeted text entry](../src/ApolloOverlay/Session/SessionTextEntry.cs). Test accents, emoji, focus change and cancellation in an owned editor without implicit Enter. |
 
-### Preserve settings and installed behavior
+### Native settings and installed behavior
 
 | Check | State | Evidence and acceptance check |
 | --- | --- | --- |
 | [ ] Edit profiles | Partial | [Web storage](web/src/profiles.ts) holds active profile, side, scale, placement and accent. New profiles copy the current one with a generated name. Verify the header picker, edit shortcut, per-profile delete confirmation, last-profile protection and saved audio output and volume. Keep switching manual. Verify undo preserves subsequent edits. |
-| [ ] Migrate preferences | Partial | [Opt-in import](README.md#import-previous-settings) reads a bounded copy of WPF settings v1–3 and profiles v1. Windows checks read two installed profiles without writing to the original files. Rust and browser tests cover malformed input, Guide opt-out, duplicate names, cancellation, interrupted writes and restoring the backup after restart. Verify controller use, display reassignment and switching back to WPF on an isolated installation. |
-| [ ] First launch | New | Start with usable defaults and expose preferences directly in System. Preserve migrated activation and sound choices. |
+| [ ] First launch | New | Start with usable defaults and expose preferences directly in System. Persist native activation and sound choices across restarts. |
 | [ ] Support accessible appearance | Partial | [Styles](web/src/style.css) include forced colors and reduced motion. Check focus visibility, labels, text overflow, both sides and all four scales from the TV. Restore light mode and saved motion preferences. See the [controller-first theme editor](#controller-first-theme-editor). |
 | [ ] Report controller state | Partial | [Polling](src/main.rs) tracks the active slot. [Battery](src/desktop.rs) reports categories or unavailable. Test two pads, reconnect, wired, Bluetooth and a forwarded virtual pad. Verify active-slot tracking, low-battery warnings and recovery. Show unknown when the stream exposes no physical battery data. |
 | [ ] Navigation sounds | Partial | Keep optional [sound feedback](../src/ApolloOverlay/Feedback/). Verify the [four initial cues](#navigation-sounds) with controller, keyboard and mouse. |
 | [ ] Start and recover | Partial | [Host](src/main.rs) supports hidden startup and hotkeys. The native host routes repeat launches through a session-local event. Tray controls and per-user Startup shortcut management are available. Automatic repair after relocating the portable executable remains pending. Verify second launch, opt-out, startup recovery and exit without duplicate Guide listeners. |
-| [ ] Essential automation | Missing | Prioritize show, hide, status, profile selection, core session actions, diagnostics and test automation. Share one [contract](../src/ApolloOverlay/Automation/AutomationProtocol.cs) across [CLI](../docs/cli.md) and [MCP](../docs/mcp.md). Verify both clients, access controls, cancellation and results while hidden and across routes. Document compatibility gaps before retiring WPF. |
+| [ ] Essential automation | Missing | Prioritize show, hide, status, profile selection, core session actions, diagnostics and test automation. Define one native Rust contract for CLI and MCP. Verify both clients, access controls, cancellation and results while hidden and across routes. Keep the clients independent of WPF. |
 | [ ] Diagnose failures | Partial | Preview diagnostics write a local session log. Compare [production diagnostics](../docs/diagnostics.md), bounded command traces, privacy and failure reporting. Verify recovery with a locked or unwritable log directory. |
 | [ ] Install, update and roll back | Missing | The [Windows workflow](../.github/workflows/windows-checks.yml) validates WPF. Add locked Rust and frontend checks, propagate the existing development build identity, and verify WebView2 prerequisites, installer and [update lifecycle](../docs/updates.md). Verify clean install, upgrade, channel selection, cancellation, failed update, rollback, restart and uninstall on an isolated installation. |
 
@@ -215,4 +222,4 @@ Exclude the setup wizard, navigation vibration, custom panel images, separate gr
 - At `76794c2`, 16 Rust tests passed and four environment-dependent tests were skipped. Svelte checks, the frontend build and [Chrome scenarios](web/test.mjs) passed during this iteration. The staged executable registered its toggle hotkey. No controller was reported at that startup.
 - Earlier streaming trials demonstrated Guide, Playnite and Steam Big Picture on one setup. They also exposed button leakage. Repeat the live session checks on the current build before treating the issue as closed.
 - Include split microphone defaults and a held or disconnected controller. Then test TV placement with a game deliberately on the other monitor. Record the foreground app before opening, the selected display, the expected recipient of the next input and what actually happened.
-- Keep the installed WPF build available until migration and rollback are proven. A source audit cannot establish physical input isolation, device telemetry or display compatibility.
+- Validate physical input isolation, device telemetry and display compatibility on the native release candidate.

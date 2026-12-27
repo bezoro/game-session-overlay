@@ -1293,69 +1293,6 @@ try {
     await click("Confirm");
     await p.locator("article.themed").waitFor({state:"detached"});
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("themes.v1")).length), 1);
-    const openImport = async () => {
-        await click("System");
-        await click("Preferences");
-        await p.getByRole("button",{name:/Previous settings/}).click();
-    };
-    const prefs = () => p.evaluate(()=>Object.fromEntries(Object.entries(localStorage)));
-    await p.evaluate(() => {
-        localStorage.setItem("controller.activation", "guide");
-        localStorage.setItem("navigation.sounds", JSON.stringify({enabled:true,slider:false}));
-    });
-    await p.reload();
-    await p.locator(".hero").waitFor();
-    const originalPrefs = await prefs();
-    await openImport();
-    await p.getByText("Desktop (1)", {exact:true}).waitFor();
-    await p.getByRole("button", {name:/^TV/}).click();
-    await p.getByText(/Steam · Game Bar · Playnite/).waitFor();
-    await click("Import a copy");
-    await click("Cancel");
-    assert.deepEqual(await prefs(), originalPrefs);
-    // A failed write partway through import must restore every changed value.
-    await p.evaluate(() => {
-        const original=Storage.prototype.setItem;
-        Storage.prototype.setItem=function(key,value){
-            if (key==="controller.holdMs") {
-                Storage.prototype.setItem=original;
-                throw new DOMException("Full","QuotaExceededError");
-            }
-            return original.call(this,key,value);
-        };
-    });
-    await click("Import a copy");
-    await click("Import");
-    await p.getByText(/Could not save preferences/).waitFor();
-    assert.deepEqual(await prefs(), originalPrefs);
-    await click("Import a copy");
-    await click("Import");
-    await p.getByText("Restore backup",{exact:true}).waitFor();
-    const imported=await prefs();
-    assert.equal(imported["controller.activation"],"off");
-    assert.equal(imported["controller.deadzone"],"18000");
-    assert.equal(imported["controller.holdMs"],"1600");
-    assert.equal(JSON.parse(imported["navigation.sounds"]).enabled,false);
-    assert.equal(JSON.parse(imported["navigation.sounds"]).slider,false);
-    const copied=JSON.parse(imported["profiles.v1"]);
-    assert.deepEqual(copied.profiles.map(p=>p.name),["Living room","Desktop","TV","Desktop (1)"]);
-    assert.equal(copied.active,"Living room");
-    assert.deepEqual(copied.profiles[2].quick,["Steam","Game Bar","Playnite"]);
-    await p.reload();
-    await click("System");
-    await p.getByRole("button",{name:/Controller shortcuts/}).click();
-    assert.equal(await p.getByRole("button",{name:"Off",exact:true}).getAttribute("aria-pressed"),"true");
-    assert.match(await p.getByRole("button",{name:/Stick deadzone/}).textContent(),/55%/);
-    await key("Escape");
-    await click("Preferences");
-    await p.getByRole("button",{name:/Previous settings/}).click();
-    await click("Restore backup");
-    await click("Cancel");
-    assert.deepEqual(await prefs(),imported);
-    await click("Restore backup");
-    await click("Restore");
-    await p.getByText(/Previous preferences restored/).waitFor();
-    assert.deepEqual(await prefs(),originalPrefs);
     assert.deepEqual(errors, []);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",

@@ -9,7 +9,6 @@ mod elevation;
 mod focus;
 mod instance;
 mod integration;
-mod legacy;
 mod outside;
 mod pointer;
 mod restart;
@@ -1075,7 +1074,6 @@ fn main() {
             sounds::configure_sounds,
             sounds::navigation_sound,
             integration::startup,
-            legacy::previous_settings,
             restart::change_access,
             desktop::session,
             desktop::act,
