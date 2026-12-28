@@ -172,7 +172,7 @@
     let batteryHint = $derived(
         session.controller?.Level ??
             (session.controller?.Source === "WiredOrVirtual"
-                ? "Battery unavailable. Windows reports a wired or virtual controller."
+                ? "Battery unavailable. No reliable charge level from Windows."
                 : "Battery unavailable"),
     );
     let warned: Session["controller"] = null;
@@ -182,7 +182,8 @@
             warned = null;
         // A failed read is not evidence of recovery. Warn only once at each
         // severity for the active pad, even if the provider briefly fails.
-        if ((level === "Low" || level === "Empty") && warned?.Level !== level && !message) {
+        const moreUrgent = level === "Empty" && warned?.Level !== "Empty";
+        if ((moreUrgent || (level === "Low" && !warned)) && !message) {
             notify(level === "Low" ? "Controller battery low" : "Controller battery critical");
             warned = reading;
         }

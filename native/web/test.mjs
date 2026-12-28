@@ -910,6 +910,14 @@ try {
     await readPad(1, "Empty");
     await pads.getByText("Controller battery critical").waitFor();
     await pads.clock.fastForward(4000);
+    await readPad(1, "Low");
+    assert.equal(await lowWarning.count(), 0);
+    await readPad(1, "Empty");
+    assert.equal(await pads.getByText("Controller battery critical").count(), 0);
+    await readPad(1, "Full");
+    await readPad(1, "Low");
+    await lowWarning.waitFor();
+    await pads.clock.fastForward(4000);
     await readPad(null, null);
     assert.equal(await pads.locator(".battery").count(), 0);
     await readPad(1, "Medium");
@@ -1071,7 +1079,7 @@ try {
     assert.equal((await steam.locator(".battery").textContent()).trim(), "");
     assert.equal(
         await steam.locator(".battery").getAttribute("title"),
-        "Battery unavailable. Windows reports a wired or virtual controller.",
+        "Battery unavailable. No reliable charge level from Windows.",
     );
     assert.match(
         await steam.locator(".row").filter({ hasText: "XInput" }).textContent(),
