@@ -323,7 +323,12 @@ pub fn capture_display(window: WebviewWindow, token: u32) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result<(), String> {
+pub async fn launch(
+    window: WebviewWindow,
+    action: String,
+    token: u32,
+    playnite: Option<playnite::Installation>,
+) -> Result<(), String> {
     let yield_to_launcher = matches!(
         action.as_str(),
         "Playnite" | "Steam" | "Sound settings" | "Task View"
@@ -337,26 +342,7 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
             }
             "Steam" => "steam://open/bigpicture",
             "Playnite" => {
-                if targets::own_elevation() != Some(false) {
-                    return Err("Launch Playnite from a standard session.".into());
-                }
-                let exe = ["LOCALAPPDATA", "ProgramFiles"]
-                    .into_iter()
-                    .filter_map(env::var_os)
-                    .map(|dir| {
-                        std::path::PathBuf::from(dir)
-                            .join("Playnite")
-                            .join("Playnite.FullscreenApp.exe")
-                    })
-                    .find(|path| path.is_absolute() && path.is_file())
-                    .ok_or("Playnite installation not found.")?;
-                if !owns_dispatch(token, owner) {
-                    return Err("Session changed.".into());
-                }
-                std::process::Command::new(exe)
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
-                return Ok(());
+                return playnite::launch(playnite.as_ref(), || owns_dispatch(token, owner))
             }
             "Sound settings" => "ms-settings:sound",
 

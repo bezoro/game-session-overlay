@@ -14,6 +14,7 @@ mod installation;
 mod instance;
 mod integration;
 mod outside;
+mod playnite;
 mod pointer;
 mod restart;
 mod shortcuts;
@@ -1115,6 +1116,7 @@ fn main() {
             desktop::playback,
             desktop::playback_sources,
             desktop::launch,
+            playnite::playnite_folders,
             desktop::set_side
         ])
         .build(tauri::generate_context!())

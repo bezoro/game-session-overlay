@@ -1,6 +1,6 @@
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -88,26 +88,8 @@ fn photo(dir: &Path, id: &str) -> Result<(fs::File, String), String> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(dir.join(format!("gso-{id}.png")))
         .map_err(|e| e.to_string())?;
-    let mut i = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) } == 0
-        || i.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
-        || i.nNumberOfLinks != 1
-    {
-        return Err("Unsupported screenshot.".into());
-    }
-    Ok((
-        f,
-        format!(
-            "{:x}-{:x}-{:x}-{:x}-{:x}-{:x}-{:x}",
-            i.dwVolumeSerialNumber,
-            i.nFileIndexHigh,
-            i.nFileIndexLow,
-            i.ftLastWriteTime.dwHighDateTime,
-            i.ftLastWriteTime.dwLowDateTime,
-            i.nFileSizeHigh,
-            i.nFileSizeLow
-        ),
-    ))
+    let stamp = crate::documents::file_stamp(&f).ok_or("Unsupported screenshot.")?;
+    Ok((f, stamp))
 }
 
 #[derive(Serialize)]

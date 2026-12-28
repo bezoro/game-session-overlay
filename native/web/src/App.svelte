@@ -10,6 +10,7 @@
     import Updates from "./Updates.svelte";
     import { library, defaults as themeDefaults, css as themeCss, type Theme } from "./themes";
     import Gallery from "./Gallery.svelte";
+    import PlayniteLocation, { readLocation, type Installation } from "./PlayniteLocation.svelte";
     import { invoke } from "@tauri-apps/api/core";
     import {
         ArrowLeft,
@@ -654,6 +655,16 @@
     let openingToken = $state(0);
     let mouseMode = $state<ReturnType<typeof MouseMode>>();
     let gallery = $state<ReturnType<typeof Gallery>>();
+    let locationPicker = $state<ReturnType<typeof PlayniteLocation>>();
+    let playnite = $state<Installation | null>(readLocation());
+    let demoPlaynite = $state<Installation | null>(null);
+    const chosenPlaynite = $derived(session.demo ? demoPlaynite : playnite);
+    function savePlaynite(selected: Installation | null) {
+        if (session.demo) demoPlaynite = selected;
+        else playnite = selected;
+        void back(trail.length - 1, true);
+        notify(selected ? "Playnite location saved" : "Automatic detection enabled");
+    }
     let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
     async function toggleDismiss() {
         const enabled = !dismissOutside;
@@ -841,7 +852,7 @@
         focusFirst();
     }
     async function back(depth = trail.length - 1, ancestor = false) {
-        if (!popup.open && !picker && (updates?.back(ancestor) || mouseMode?.handleKey("Escape") || gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
+        if (!popup.open && !picker && (updates?.back(ancestor) || locationPicker?.back(ancestor) || mouseMode?.handleKey("Escape") || gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
         if (popup.open) {
             popup.close();
             return;
@@ -1087,13 +1098,23 @@
             notify(action + " · Demo");
             return;
         }
+        if (action === "Playnite" && !chosenPlaynite) {
+            const open = session.windows.find(t => t.process.toLowerCase() === "playnite.fullscreenapp.exe");
+            if (open) {
+                void act(open, "focus");
+                return;
+            }
+        }
         if (action === "Game Bar") {
             if (game) void act(game, "gamebar");
             else notify("Choose a window before opening Game Bar");
             return;
         }
         const started = epoch;
-        invoke(action === "Screenshot" ? "capture_display" : "launch", { action, token: session.generation })
+        invoke(action === "Screenshot" ? "capture_display" : "launch", {
+            action, token: session.generation,
+            playnite: action === "Playnite" ? chosenPlaynite : null,
+        })
             .catch((e) => {
                 if (started === epoch) notify(e);
             });
@@ -1953,6 +1974,14 @@
                     >
                         <RefreshCw />Restore defaults
                     </button>
+                    <h3>Launcher</h3>
+                    <button class="row" onclick={() => go("Playnite location")}>
+                        <Brand name="playnite" />Playnite location<small>{chosenPlaynite ? "Custom" : "Automatic"}</small><ChevronRight />
+                    </button>
+                {:else if page === "Playnite location"}
+                    {#if !hidden}
+                        <PlayniteLocation bind:this={locationPicker} token={openingToken} demo={session.demo} elevated={session.elevated} selected={chosenPlaynite} {ask} save={savePlaynite} />
+                    {/if}
                 {:else if page === "Priority list"}
                     <h2>Priority list</h2>
                     <p>

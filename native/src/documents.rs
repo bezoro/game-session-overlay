@@ -50,3 +50,27 @@ pub(crate) fn read_text(path: &Path, limit: u64) -> io::Result<String> {
     }
     Ok(text)
 }
+
+/// Stable identity and content version of a regular file with one directory entry.
+/// The caller holds the original handle for the duration of the operation.
+pub(crate) fn file_stamp(f: &fs::File) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let mut i = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) } == 0
+        || i.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
+        || i.nNumberOfLinks != 1
+    {
+        return None;
+    }
+    Some(format!(
+        "{:x}-{:x}-{:x}-{:x}-{:x}-{:x}-{:x}",
+        i.dwVolumeSerialNumber,
+        i.nFileIndexHigh,
+        i.nFileIndexLow,
+        i.ftLastWriteTime.dwHighDateTime,
+        i.ftLastWriteTime.dwLowDateTime,
+        i.nFileSizeHigh,
+        i.nFileSizeLow
+    ))
+}

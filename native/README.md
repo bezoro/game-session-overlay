@@ -55,6 +55,12 @@ While a controller owns the focused overlay, the host temporarily moves a statio
 
 Use **System → Edit profile** to name a profile and remember the current game output and its Windows volume. Saving the profile or selecting it does not change audio. **Apply audio** asks for confirmation, switches both game and media defaults and then applies the saved level. Mute is independent. **Quick access** adds, hides and reorders Playnite, Steam Big Picture, Task View and Game Bar per profile. Task View and Game Bar use the corresponding Windows shortcuts.
 
+### Playnite location
+
+With **Automatic** selected, the Playnite shortcut switches to an open Playnite Fullscreen window or looks for the app in the default Playnite folders under Local AppData and Program Files. To use a portable copy, open **System → Quick access → Playnite location → Browse folders** in a standard session. Select a local drive and open the folder containing `Playnite.FullscreenApp.exe`. Use **A** to open a folder, **B** to go up one level and **Use this folder** to confirm your choice. Selecting a folder does not launch the app.
+
+This choice applies to every profile. A custom location takes precedence over other copies. If the file changes after an update or its drive is unavailable, the shortcut stops and asks you to choose again. Reconnect the drive, reselect the installation or choose **Use automatic detection**. Choose only a trusted installation. The checks compare file identity, size and write time and do not authenticate the publisher. Launching a new process requires a standard session.
+
 ### Multiple controllers
 
 Guide is tracked independently per XInput slot. A fresh input from a neutral controller takes over navigation and battery reporting. Changing slots cancels pending button releases and pressure repeats. Disconnected slots are probed every 400 ms. A forwarded controller can report no usable charge data. The header then shows only the controller icon.
