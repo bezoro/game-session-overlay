@@ -30,13 +30,14 @@ fn history_is_unique_newest_first_and_limited_to_five() {
 pub static GENERATION: AtomicU32 = AtomicU32::new(0);
 pub fn invalidate() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
+    updates::forget();
 }
 fn permitted(token: u32) -> bool {
     !flag("--demo") && GENERATION.load(Ordering::SeqCst) == token
 }
 // Window discovery, binding lookup and executable resolution can outlive focus.
 // Check on the worker at the last point before each native dispatch.
-fn owns_dispatch(token: u32, owner: usize) -> bool {
+pub(crate) fn owns_dispatch(token: u32, owner: usize) -> bool {
     permitted(token) && focus::accepts_input(owner as _)
 }
 

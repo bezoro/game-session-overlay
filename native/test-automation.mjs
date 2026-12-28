@@ -93,6 +93,20 @@ async function check() {
     assert.equal((await tool("cancel_action", {requestId:"missing"})).Outcome, "Rejected");
     assert.equal((await tool("get_result", {requestId:"missing"})).Outcome, "Unavailable");
     const targets = (await tool("list_targets")).Snapshot.Targets;
+    for (const channel of ["stable","testing"]) {
+        const actionId = "updates-" + channel;
+        assert.ok(actions.Snapshot.Actions.some(a => a.Id === actionId && a.ReadOnly));
+        assert.equal((await tool("execute_action", { actionId })).Outcome, "DryRun");
+        assert.equal(command("execute", actionId, "--dry-run").Outcome, "DryRun");
+        if (mode !== "live" || process.env.GSO_TEST_PUBLIC_RELEASES !== "1") continue;
+        const first = command("execute", actionId);
+        const second = await tool("execute_action", { actionId, dryRun: false });
+        assert.equal(first.Outcome, "Snapshot", first.Reason);
+        assert.deepEqual(second, first);
+        assert.equal(first.Snapshot.Channel, channel);
+        assert.ok(first.Snapshot.Releases.every(r => r.channel === channel && r.digest.length === 64));
+        console.log(channel, "native releases", first.Snapshot.Releases.length);
+    }
     for (const id of ["controller","audio","media"]) {
         const read = await tool("get_" + id);
         const second = command("execute", id+"-get");

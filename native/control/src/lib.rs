@@ -29,6 +29,7 @@ pub enum Command {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
+    ListUpdates { channel: UpdateChannel },
     ControllerGet,
     Show,
     Hide,
@@ -39,6 +40,22 @@ pub enum Action {
     MediaGet,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Testing,
+}
+
+impl UpdateChannel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Testing => "testing",
+        }
+    }
+}
+
 impl Action {
     pub fn parse(id: &str, target: Option<String>) -> Option<Self> {
         match (id, target) {
@@ -47,6 +64,12 @@ impl Action {
             ("controller-get", None) => Some(Self::ControllerGet),
             ("audio-get", None) => Some(Self::AudioGet),
             ("media-get", None) => Some(Self::MediaGet),
+            ("updates-stable", None) => Some(Self::ListUpdates {
+                channel: UpdateChannel::Stable,
+            }),
+            ("updates-testing", None) => Some(Self::ListUpdates {
+                channel: UpdateChannel::Testing,
+            }),
             ("session-clear", None) => Some(Self::ClearWindow),
             ("session-select", Some(target)) if !target.is_empty() => {
                 Some(Self::SelectWindow { target })
@@ -72,7 +95,13 @@ pub fn catalog(profiles: &[String]) -> Vec<Value> {
         add(id, false, false);
     }
     add("session-select", true, false);
-    for id in ["audio-get", "media-get", "controller-get"] {
+    for id in [
+        "audio-get",
+        "media-get",
+        "controller-get",
+        "updates-stable",
+        "updates-testing",
+    ] {
         add(id, false, true);
     }
     for name in profiles {
@@ -84,7 +113,7 @@ pub fn catalog(profiles: &[String]) -> Vec<Value> {
 #[test]
 fn discovery_only_advertises_executable_actions() {
     let actions = catalog(&["Living room".into(), "Desktop".into()]);
-    assert_eq!(actions.len(), 9);
+    assert_eq!(actions.len(), 11);
     for action in actions {
         let id = action["Id"].as_str().unwrap();
         let target = action["TargetRequired"]

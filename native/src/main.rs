@@ -19,6 +19,7 @@ mod shortcuts;
 mod sounds;
 mod steam;
 mod themes;
+mod updates;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
@@ -1074,6 +1075,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready,
+            updates::update_status,
+            updates::update_catalog,
+            updates::download_update,
+            updates::cancel_update,
+            updates::install_update,
             automation::automation_panel,
             automation::automation_claim,
             automation::automation_applied,

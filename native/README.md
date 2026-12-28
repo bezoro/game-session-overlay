@@ -14,6 +14,8 @@ dotnet tool restore
 
 The verification script uses the pinned Rust toolchain, npm and Cargo lockfiles, production frontend, Chrome tests, Rust tests and Windows version checks. Use `-Release` for optimized binaries. Add `-OfflineCheck` on a machine with automation disabled to verify the CLI and the MCP handshake. `-ReportDirectory <path>` writes a compact JSON report. Add `-Screenshots` to include the three tabs. The Windows workflow supplies the existing build identity and keeps the native executables out of retained artifacts.
 
+Choose **System → About** to [check published native versions](PACKAGING.md#check-or-change-a-version). Portable and elevated builds can browse releases. The installed app in standard mode can download and verify a version, then restart after confirmation.
+
 See [Native Windows packages](PACKAGING.md) for local Setup validation, startup behavior and the isolated install, upgrade and rollback test.
 
 The workspace also builds [gso.exe for the CLI and MCP](AUTOMATION.md). The standard native host accepts local commands only when started with `--automation`. Use the same output directory for both executables.

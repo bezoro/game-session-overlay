@@ -25,6 +25,7 @@ Use the matching output directory when setting `CARGO_TARGET_DIR`. Wait for a su
 | `actions` | `list_actions` | Current action IDs, read-only flags and target requirements |
 | `targets` | `list_targets` | Live window IDs, process names and PIDs. Treat IDs as opaque and short-lived. |
 | `execute ACTION` | `execute_action` | Supply an exact `actionId`. Use `--target ID` or `targetId` only for `session-select`. |
+| `execute updates-stable` or `execute updates-testing` | `execute_action` with the matching `actionId` | Read public native release metadata from GitHub for one channel. No credentials or installation actions. |
 | `execute controller-get` | `get_controller` | Active XInput slot, source and charge category. A null controller means no active reading. A null level means no reliable battery data. |
 | `execute audio-get` | `get_audio` | Default Windows playback volume and mute state |
 | `execute media-get` | `get_media` | Current media metadata and playback capabilities when available |
@@ -73,3 +74,9 @@ From the native directory, use a standard interactive account with the overlay s
 ```
 
 The test starts its own demo host with disposable WebView data, checks both clients and restarts to verify the persisted profile. Add `-ShowPanel` on an idle desktop to test visibility and focus. Add `-LiveProviders` to read current Windows providers, select a temporary session card and clear it. In demo mode the target list is empty and live providers report `Unavailable`. These checks do not operate the user's installed overlay.
+
+## Native release queries
+
+Set `dryRun` to `false` for a real query. The live host lists up to six supported packages from the 30 latest public releases. Each result includes the version, channel, notes, byte count and SHA-256 digest. An empty list means this release window has no matching native package. A failed or busy source returns `Unavailable`. The command can run with the panel hidden. Demo hosts never query GitHub. Download, confirmation and restart require the interactive panel on a standard, installed Windows session.
+
+To verify public release discovery through both clients, set `GSO_TEST_PUBLIC_RELEASES=1` for the process running `verify-automation.ps1 -LiveProviders`. The regular checks only exercise discovery and dry runs for these two actions.

@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { verifyUpdates } from "./updates.test.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
@@ -1401,6 +1402,7 @@ try {
     await p.locator("article.themed").waitFor({state:"detached"});
     assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("themes.v1")).length), 1);
     assert.deepEqual(errors, []);
+    await verifyUpdates(browser, server.resolvedUrls.local[0]);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
     );

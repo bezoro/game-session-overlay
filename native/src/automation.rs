@@ -167,7 +167,10 @@ async fn request(command: Command, client: Arc<Client>) -> Value {
         } => {
             if matches!(
                 action,
-                Action::AudioGet | Action::MediaGet | Action::ControllerGet
+                Action::AudioGet
+                    | Action::MediaGet
+                    | Action::ControllerGet
+                    | Action::ListUpdates { .. }
             ) {
                 if revision.is_some_and(|r| host.book().revision != r) {
                     return reply("Rejected", "Session changed. Refresh status.");
@@ -211,6 +214,13 @@ fn read_session(host: &Host, action: Action, client: Arc<Client>) -> Value {
         return reply("Cancelled", "Session ended.");
     }
     match action {
+        Action::ListUpdates { channel } => match super::updates::releases(
+            channel,
+            &host.window.app_handle().package_info().version,
+        ) {
+            Ok(rows) => snapshot(json!({"Channel":channel,"Releases":rows})),
+            Err(message) => reply("Unavailable", &message),
+        },
         Action::ControllerGet => snapshot(json!({"Controller":super::battery::current()})),
         Action::AudioGet => match outputs::snapshot().ok().and_then(|o| o.master) {
             Some(master) => snapshot(json!({"Percent":master.percent, "Muted":master.muted})),

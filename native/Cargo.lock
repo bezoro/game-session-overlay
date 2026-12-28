@@ -948,17 +948,22 @@ dependencies = [
  "base64 0.21.7",
  "gso-control",
  "png",
+ "quick-xml",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tokio",
+ "ureq",
  "velopack",
  "webview2-com",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
  "winreg",
+ "zip",
 ]
 
 [[package]]
@@ -2358,6 +2363,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]

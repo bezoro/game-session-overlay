@@ -7,6 +7,7 @@
     import MouseMode from "./MouseMode.svelte";
     import DisplayDetails from "./DisplayDetails.svelte";
     import Appearance from "./Appearance.svelte";
+    import Updates from "./Updates.svelte";
     import { library, defaults as themeDefaults, css as themeCss, type Theme } from "./themes";
     import Gallery from "./Gallery.svelte";
     import { invoke } from "@tauri-apps/api/core";
@@ -38,7 +39,6 @@
         Minus,
         Maximize,
         Info,
-        Copy,
         X,
         Music,
         Power,
@@ -95,6 +95,7 @@
         );
     let themes = $state(library());
     let editor = $state<ReturnType<typeof Appearance>>();
+    let updates = $state<ReturnType<typeof Updates>>();
     let draft = $state<Theme>();
     let recovery = $state(false);
     const assigned = $derived(themes.find(t=>t.name===profile.theme));
@@ -680,7 +681,7 @@
             current: profiles.active,
             profiles: profiles.profiles.map(p => p.name),
             busy: !hidden && (picker || restarting || changingOutput || startupBusy ||
-                dialogOpen || page === "Display details" || page === "Mouse Mode" || page === "Keyboard" || page === "Appearance" ||
+                dialogOpen || !!updates?.busy() || page === "Display details" || page === "Mouse Mode" || page === "Keyboard" || page === "Appearance" ||
                 !!draft || (page === "Edit profile" && profileName !== profile.name)),
         };
     }
@@ -839,8 +840,8 @@
         main.scrollTop = 0;
         focusFirst();
     }
-    async function back(depth = trail.length - 1) {
-        if (!popup.open && !picker && (mouseMode?.handleKey("Escape") || gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
+    async function back(depth = trail.length - 1, ancestor = false) {
+        if (!popup.open && !picker && (updates?.back(ancestor) || mouseMode?.handleKey("Escape") || gallery?.handleKey("Escape") || editor?.handleKey("Escape"))) return;
         if (popup.open) {
             popup.close();
             return;
@@ -1191,7 +1192,7 @@
                 );
             return;
         }
-        if (mouseMode?.handleKey(key) || gallery?.handleKey(key) || (key!=="Escape" && editor?.handleKey(key))) return;
+        if (updates?.scrollNotes(key) || mouseMode?.handleKey(key) || gallery?.handleKey(key) || (key!=="Escape" && editor?.handleKey(key))) return;
         if (key === "Escape") {
             back();
             return;
@@ -1584,9 +1585,10 @@
     {#if page}<div class="crumb">
             <button aria-label="Back" onclick={() => back()}>
                 <ArrowLeft />
-            </button>{#each trail as t, i}<button onclick={() => back(i)}>
+            </button>{#each trail as t, i}<button onclick={() => back(i, true)}>
                     {t.page || tabs[tab]}
                 </button>{/each}
+            {#if updates?.inDetails()}<button onclick={() => back()}>About</button>{/if}
         </div>{/if}
     <main bind:this={main}>
         {#key tab + page}
@@ -2059,12 +2061,9 @@
                         Swap X and Y<small>{swapXY ? "Y options" : "X options"}</small>
                     </button>
                 {:else if page === "About"}
-                    <h2>About</h2>
-                    <h3>Game Session Overlay</h3>
-                    <p>{buildVersion || "Checking version…"}</p>
-                    <button class="row" disabled={!buildVersion} onclick={copyBuildInfo}>
-                        <Copy />Copy build info
-                    </button>
+                    {#if !hidden}
+                        <Updates bind:this={updates} token={openingToken} version={buildVersion} demo={session.demo} copy={copyBuildInfo} {ask} />
+                    {/if}
                 {:else if page === "Navigation sounds"}
                     <h2>Navigation sounds</h2>
                     <button class="row" aria-pressed={sounds.enabled} onclick={() => toggleSound("enabled")}>

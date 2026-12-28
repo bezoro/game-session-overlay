@@ -126,6 +126,19 @@ try {
     & "$PSScriptRoot/pack.ps1" -ReportPath $fixtureReport -OutputDirectory $fixtureDirectory
     $alternate = & "$PSScriptRoot/check-package.ps1" -Directory $fixtureDirectory -ExpectedReport $fixtureReport
     if ($candidate.Version -ceq $alternate.Version) { throw 'Two different versions are required.' }
+    # Exercise the same native code that reads a downloaded release. No public
+    # feed or personal installation is involved in the fixture check.
+    $previousFixture = $env:GSO_NATIVE_FIXTURE
+    Push-Location -LiteralPath $PSScriptRoot
+    try {
+        foreach ($directory in $realDirectory, $fixtureDirectory) {
+            $env:GSO_NATIVE_FIXTURE = $directory
+            cargo test --locked --release --bin game-session-overlay validate_unpublished_native_package -- --ignored --nocapture
+        }
+    } finally {
+        Pop-Location
+        $env:GSO_NATIVE_FIXTURE = $previousFixture
+    }
     $env:OVERLAY_VERSION = $realVersion
     if ([semver]$candidate.Version -gt [semver]$alternate.Version) {
         $first = $alternate; $firstReport = $fixtureReport

@@ -3,7 +3,7 @@
 use std::{env, path::Path, sync::OnceLock};
 use velopack::{sources::NoneSource, UpdateManager, VelopackApp};
 
-const ID: &str = "com.bezoro.gamesessionoverlay.native";
+pub(crate) const ID: &str = "com.bezoro.gamesessionoverlay.native";
 static INSTALLED: OnceLock<bool> = OnceLock::new();
 
 fn has_native_manifest(exe: &Path) -> bool {
