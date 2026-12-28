@@ -71,6 +71,15 @@ Focus a text field before opening the panel. Choose Keyboard and compose up to 2
 
 The panel, CLI and MCP use the same slot and battery reading. Low and empty XInput readings trigger an in-panel warning for the active controller. A temporary read failure does not reset the warning. The header tooltip and its accessible name explain when Windows reports a wired or virtual controller. A streaming client may report a virtual wired device without battery telemetry. For example, [Aurora](https://github.com/GuiDev1994/aurora-tv/blob/b7eed5e0c2d06ba48265e01d4c1e4d132d027986/src/app/stream/input/session_gamepad.c#L846-L888) can send approximate charge categories, but [Apollo 0.4.6](https://github.com/ClassicOldSong/Apollo/blob/0cd32abaaa141d262477d039ac447b38fe99c394/src/platform/windows/input.cpp#L1525-L1540) drops those events for its virtual Xbox 360 controller. A wired or virtual pad shows only the controller icon even if Windows reports full charge. Run `cargo test --locked live_controller_battery -- --ignored --nocapture` to inspect connected XInput slots without sending input. An empty list means no XInput pad was found.
 
+### Read-only game checks
+
+Keep a Steam game and Playnite Fullscreen running. The tests verify the local banner, app icon, Steam overlay module and target priority using a copy of the window list. They also read the Steam binding, display status and Windows controller reports. They never activate a window or send a shortcut. Set the executable name for the current game, or omit it for Monster Hunter Wilds.
+
+```powershell
+$env:GSO_TEST_GAME_EXE = 'PathOfExileSteam.exe'
+cargo test --locked --bin game-session-overlay -- --ignored --nocapture --test-threads=1 game_card_behind_playnite live_controller_battery live_steam_art live_display_details installed_binding
+```
+
 ### Local artwork
 
 The game card uses Steam library artwork when a local installation manifest matches the game directory and a cached hero or header JPEG is available. Apps uses local executable icons where available. Missing assets fall back to the built-in designs. No network lookup is required.

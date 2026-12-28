@@ -419,18 +419,23 @@ pub async fn launch(window: WebviewWindow, action: String, token: u32) -> Result
 }
 
 #[test]
-#[ignore = "Requires Playnite Fullscreen and Monster Hunter Wilds running together"]
+#[ignore = "Requires Playnite Fullscreen and a running Steam game with its overlay loaded"]
 fn game_card_behind_playnite() {
+    let expected = live_steam_game();
     let mut windows = targets::discover().unwrap();
     windows.retain(|t| {
-        t.process.eq_ignore_ascii_case("MonsterHunterWilds.exe")
+        t.process.eq_ignore_ascii_case(&expected)
             || t.process.eq_ignore_ascii_case("Playnite.FullscreenApp.exe")
     });
+    // Only reorder our snapshot. Never activate a window in the live session.
     windows.sort_by_key(|t| !targets::launcher(&t.process));
-    let previous = Some(windows[0].identity);
-    assert!(targets::launcher(&windows[0].process));
+    let launcher = windows
+        .first()
+        .filter(|t| targets::launcher(&t.process))
+        .expect("Playnite Fullscreen needs a visible window");
+    let previous = Some(launcher.identity);
     let game = targets::card_target(&windows, previous).unwrap();
-    assert!(game.process.eq_ignore_ascii_case("MonsterHunterWilds.exe"));
+    assert!(game.process.eq_ignore_ascii_case(&expected));
     assert!(steam::loaded(game.identity));
     for t in &mut windows {
         if t.game_library {

@@ -41,6 +41,11 @@ static ACTIVATION: OnceLock<instance::Activation> = OnceLock::new();
 static START: OnceLock<Instant> = OnceLock::new();
 static PREV: Mutex<Option<Identity>> = Mutex::new(None);
 static OPEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+#[cfg(test)]
+fn live_steam_game() -> String {
+    env::var("GSO_TEST_GAME_EXE").unwrap_or_else(|_| "MonsterHunterWilds.exe".to_owned())
+}
+
 fn flag(s: &str) -> bool {
     env::args().any(|a| a == s)
 }
