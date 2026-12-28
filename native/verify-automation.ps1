@@ -63,7 +63,8 @@ try {
     $modes = @($initial, 'persisted')
     if ($LiveProviders) { $modes += 'live' }
     foreach ($mode in $modes) {
-        $flags = @('--startup', '--automation', '--diagnostics')
+        $flags = @('--startup', '--automation')
+        if ($mode -ne 'persisted') { $flags += '--diagnostics' }
         if ($mode -ne 'live') { $flags += '--demo' }
         $testHost = Start-Process -FilePath $hostExe -WorkingDirectory $root -WindowStyle Hidden -ArgumentList $flags -PassThru
         try {

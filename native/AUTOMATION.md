@@ -21,7 +21,7 @@ Use the matching output directory when setting `CARGO_TARGET_DIR`. Wait for a su
 
 | CLI | MCP tool | Result or required input |
 | --- | --- | --- |
-| `status` | `get_status` | Visibility, route, profile, session pin, revision, busy state and pending request ID |
+| `status` | `get_status` | Visibility, route, profile, session pin, revision, busy state, pending request ID and diagnostic health |
 | `actions` | `list_actions` | Current action IDs, read-only flags and target requirements |
 | `targets` | `list_targets` | Live window IDs, process names and PIDs. Treat IDs as opaque and short-lived. |
 | `execute ACTION` | `execute_action` | Supply an exact `actionId`. Use `--target ID` or `targetId` only for `session-select`. |
@@ -74,6 +74,10 @@ From the native directory, use a standard interactive account with the overlay s
 ```
 
 The test starts its own demo host with disposable WebView data, checks both clients and restarts to verify the persisted profile. Add `-ShowPanel` on an idle desktop to test visibility and focus. Add `-LiveProviders` to read current Windows providers, select a temporary session card and clear it. In demo mode the target list is empty and live providers report `Unavailable`. These checks do not operate the user's installed overlay.
+
+## Diagnostic health
+
+The CLI `status` command and MCP `get_status` include `Snapshot.Diagnostics` even with the panel hidden. `Enabled` means this launch requested local diagnostics. `DroppedEvents` counts events that could not enter the bounded queue. `WriteFailures` counts failed writes or worker startup failures. These counters start over when the host restarts. Neither operation reads log contents or enables logging. Use `trace` or `get_trace` for command receipts.
 
 ## Native release queries
 

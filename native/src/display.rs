@@ -349,12 +349,13 @@ fn monitor_interface_paths_are_unique() {
 }
 
 #[test]
-#[ignore = "Requires a live Playnite and Monster Hunter Wilds session on the streaming display"]
+#[ignore = "Requires a visible Playnite Fullscreen window and a running Steam game"]
 fn stream_rules_find_game_and_launcher_independently() {
+    let game = crate::live_steam_game();
     let windows = discover().unwrap();
     for (name, rule) in [
         ("Playnite.FullscreenApp.exe", "playnite"),
-        ("MonsterHunterWilds.exe", "game"),
+        (game.as_str(), "game"),
     ] {
         let t = windows
             .iter()

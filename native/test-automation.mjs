@@ -34,6 +34,7 @@ if (offline) {
     assert.equal(initial.Outcome, "Snapshot", initial.Reason);
     assert.equal(state.Pid, pid);
     assert.equal(state.Visible, false);
+    assert.deepEqual(state.Diagnostics, {Enabled:mode !== "persisted", DroppedEvents:0, WriteFailures:0});
     assert.equal(state.Route, "Hidden");
     assert.equal(state.Demo, mode !== "live");
 }

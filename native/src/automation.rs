@@ -44,8 +44,8 @@ pub fn start(window: &WebviewWindow, panel: Panel) {
         .is_ok()
     {
         tauri::async_runtime::spawn(async {
-            if let Err(error) = gso_control::serve(request).await {
-                log(&format!("Automation unavailable: {error}"));
+            if gso_control::serve(request).await.is_err() {
+                log("Automation unavailable");
             }
         });
     }
@@ -71,6 +71,7 @@ impl Host {
         snapshot(json!({
             "Pid":std::process::id(),"Version":self.window.app_handle().package_info().version.to_string(),
             "Demo":self.demo, "Visible":book.visible, "Route":route, "Revision":book.revision,
+            "Diagnostics":super::diagnostics::health(),
             "Profile":book.panel.current,"Profiles":book.panel.profiles,
             "SessionTargetId":book.selected.map(Identity::key),
             "Busy":book.busy() || book.pending.is_some(),

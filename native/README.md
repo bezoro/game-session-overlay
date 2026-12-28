@@ -27,7 +27,7 @@ Omit --demo to use real Windows applications, audio and playback. Window actions
 Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
 Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes.
 
-Use --startup --guide to start hidden and open on Guide release. Add --diagnostics to append controller availability, focus and timing events to session.log beside the executable without cycling visibility.
+Use --startup --guide to start hidden and open on Guide release. Add `--diagnostics` to record controller availability, focus and timing events in `session.log` beside the executable. Both `--diagnostics` and `--verify` enable the log. A normal launch creates no logger. The worker keeps up to 128 pending events and compacts the file at 1 MiB, keeping approximately the last half. It skips unrelated files and links, retries on the next event after a write failure and spends at most 200 ms waiting for pending events at exit. With automation enabled, `gso status` and MCP `get_status` report failures and dropped events for this process.
 
 Choose **System → Guide display → Priority list** to follow an ordered set of displays, launchers, a recognized game or the active window. Adding a device puts it first. Arrows move a rule, minus removes it and the primary display remains the fallback. Edits enable the list for the selected profile. Missing screens stay in the list for reconnection. Within each explicit app rule, visible windows take precedence. A minimized launcher retains its previous monitor so starting a game does not move the overlay. The TV can therefore remain the control surface while **Move to this display** recovers a game on the PC. Other profiles keep their own selection.
 
@@ -75,11 +75,11 @@ The panel, CLI and MCP use the same slot and battery reading. Low and empty XInp
 
 ### Read-only game checks
 
-Keep a Steam game and Playnite Fullscreen running. The tests verify the local banner, app icon, Steam overlay module and target priority using a copy of the window list. They also read the Steam binding, display status and Windows controller reports. They never activate a window or send a shortcut. Set the executable name for the current game, or omit it for Monster Hunter Wilds.
+Keep a Steam game and Playnite Fullscreen running. The tests verify the local banner, app icon, Steam overlay module, per-application display rules and target priority using a copy of the window list. They also read the Steam binding, display status and Windows controller reports. They never activate a window or send a shortcut. Set the executable name for the current game, or omit it for Monster Hunter Wilds.
 
 ```powershell
 $env:GSO_TEST_GAME_EXE = 'PathOfExileSteam.exe'
-cargo test --locked --bin game-session-overlay -- --ignored --nocapture --test-threads=1 game_card_behind_playnite live_controller_battery live_steam_art live_display_details installed_binding
+cargo test --locked --bin game-session-overlay -- --ignored --nocapture --test-threads=1 game_card_behind_playnite stream_rules_find_game_and_launcher_independently live_controller_battery live_steam_art live_display_details installed_binding
 ```
 
 ### Local artwork

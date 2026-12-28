@@ -5,6 +5,7 @@ mod battery;
 mod captures;
 mod cursor;
 mod desktop;
+mod diagnostics;
 mod display;
 mod documents;
 mod elevation;
@@ -20,6 +21,7 @@ mod sounds;
 mod steam;
 mod themes;
 mod updates;
+use diagnostics::log;
 use game_session_overlay::targets::{observe, Identity};
 use std::{
     env,
@@ -39,7 +41,6 @@ use windows_sys::Win32::{
     },
 };
 static ACTIVATION: OnceLock<instance::Activation> = OnceLock::new();
-static START: OnceLock<Instant> = OnceLock::new();
 static PREV: Mutex<Option<Identity>> = Mutex::new(None);
 static OPEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 #[cfg(test)]
@@ -49,15 +50,6 @@ fn live_steam_game() -> String {
 
 fn flag(s: &str) -> bool {
     env::args().any(|a| a == s)
-}
-fn log(s: &str) {
-    if !flag("--verify") && !flag("--diagnostics") {
-        return;
-    }
-    let path = env::current_exe().unwrap().with_file_name("session.log");
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{} {}", START.get().unwrap().elapsed().as_millis(), s);
-    }
 }
 fn handle(w: &WebviewWindow) -> *mut std::ffi::c_void {
     w.hwnd().unwrap().0
@@ -94,7 +86,7 @@ fn budget(w: &WebviewWindow, low: bool) {
                     Ok(())
                 }));
                 if let Err(e) = runtime.TrySuspend(&handler) {
-                    log(&e.to_string());
+                    log(&format!("WebView suspension failed: {:?}", e.code()));
                 }
             } else {
                 let _ = runtime.Resume();
@@ -363,8 +355,8 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
         }
     }
     budget(w, false);
-    if let Err(e) = w.show() {
-        log(&e.to_string());
+    if w.show().is_err() {
+        log("Panel unavailable");
         return;
     }
     sounds::play(sounds::Cue::Open, 1);
@@ -935,8 +927,8 @@ fn ready(
 
 fn start_host(window: WebviewWindow) {
     log("ready");
-    if let Err(e) = integration::tray(&window) {
-        log(&format!("Tray unavailable: {e}"));
+    if integration::tray(&window).is_err() {
+        log("Tray unavailable");
     } else {
         log("Tray registered");
     }
@@ -1026,7 +1018,7 @@ fn build_version(app: tauri::AppHandle) -> String {
 
 fn main() {
     installation::start();
-    START.set(Instant::now()).unwrap();
+    diagnostics::start();
     if flag("--handoff") {
         if !restart::prepare_child() {
             return;
@@ -1038,10 +1030,12 @@ fn main() {
             }
             Ok(None) => {
                 log("existing native instance");
+                diagnostics::finish();
                 return;
             }
             Err(error) => {
-                log(&format!("activation failed: {error}"));
+                log(&format!("activation failed: {:?}", error.kind()));
+                diagnostics::finish();
                 std::process::exit(1);
             }
         }
@@ -1130,6 +1124,8 @@ fn main() {
                 if display::hdr::preview::defer_exit(code) {
                     api.prevent_exit();
                 }
+            } else if matches!(event, tauri::RunEvent::Exit) {
+                diagnostics::finish();
             }
         });
 }
