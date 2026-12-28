@@ -323,8 +323,10 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
             _ => None,
         };
         *PREV.lock().unwrap() = previous;
-        let mut mi = MONITORINFO::default();
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as _;
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as _,
+            ..Default::default()
+        };
         let primary = || {
             MonitorFromPoint(
                 windows_sys::Win32::Foundation::POINT::default(),

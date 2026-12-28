@@ -153,7 +153,7 @@ fn composition_only_emits_balanced_unicode_pairs() {
     }
     let events = text_events("ç🎮").unwrap();
     assert_eq!(events.len(), 6);
-    for (pair, unit) in events.chunks_exact(2).zip("ç🎮".encode_utf16()) {
+    for (pair, unit) in events.as_chunks::<2>().0.iter().zip("ç🎮".encode_utf16()) {
         unsafe {
             assert_eq!(pair[0].Anonymous.ki.wScan, unit);
             assert_eq!(pair[1].Anonymous.ki.wScan, unit);

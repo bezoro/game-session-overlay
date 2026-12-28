@@ -87,10 +87,12 @@ impl Listener {
                 } else {
                     "Outside click ready"
                 });
-            } else if !watching() && PRESSED.get().is_none() && !self.hook.is_null() {
-                if UnhookWindowsHookEx(self.hook) != 0 {
-                    self.hook = null_mut();
-                }
+            } else if !watching()
+                && PRESSED.get().is_none()
+                && !self.hook.is_null()
+                && UnhookWindowsHookEx(self.hook) != 0
+            {
+                self.hook = null_mut();
             }
         }
         if msg.message == RELEASE

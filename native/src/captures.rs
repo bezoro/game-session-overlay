@@ -72,7 +72,7 @@ fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result
             .map_err(|e| e.to_string())?
             .ok_or("Missing image row")?;
         if y % step == 0 {
-            for pixel in row.data().chunks_exact(3).step_by(step as usize) {
+            for pixel in row.data().as_chunks::<3>().0.iter().step_by(step as usize) {
                 pixels.extend_from_slice(pixel);
             }
         }
@@ -233,14 +233,16 @@ pub(super) fn render_rgb(
             return Err("Desktop unavailable".into());
         }
         let dc = CreateCompatibleDC(screen);
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut data = null_mut();
@@ -253,8 +255,8 @@ pub(super) fn render_rgb(
                     // The top-down DIB owns the BGRA bytes until DeleteObject.
                     let bytes = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
                     pixels.reserve((w * h * 3) as usize);
-                    for p in bytes.chunks_exact(4) {
-                        pixels.extend_from_slice(&[p[2], p[1], p[0]]);
+                    for [blue, green, red, _] in bytes.as_chunks::<4>().0 {
+                        pixels.extend_from_slice(&[*red, *green, *blue]);
                     }
                 }
                 SelectObject(dc, old);

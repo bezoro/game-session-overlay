@@ -36,7 +36,7 @@ try {
     } finally { Pop-Location }
 
     cargo fmt --all --check
-    cargo clippy --locked -p gso-control -p gso --all-targets -- -D warnings
+    cargo clippy --locked --workspace --all-targets -- -D warnings
     $testOptions = @('test','--locked','--workspace')
     if ($Release) { $testOptions += '--release' }
     cargo @testOptions

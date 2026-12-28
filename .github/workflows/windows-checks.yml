@@ -92,24 +92,6 @@ jobs:
           "release_required=$($identity.ReleaseRequired.ToString().ToLowerInvariant())" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
           Write-Host "Version: $($identity.Version); channel: $channel; release required: $($identity.ReleaseRequired)"
 
-      - name: Verify native Windows workspace
-        env:
-          BASE_COMMIT: ${{ github.event.before }}
-          CAPTURE_NATIVE: ${{ inputs.screenshots }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # A manual validation always covers the preview. On main, avoid a
-          # cold Rust build when only the current WPF distribution changed.
-          if ($env:BASE_COMMIT -cmatch '^[a-f0-9]{40}$') {
-            git diff --quiet $env:BASE_COMMIT HEAD -- native/ scripts/get-build-version.ps1 GitVersion.yml .github/workflows/windows-checks.yml
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host 'No native workspace or build identity changes.'
-              exit 0
-            }
-          }
-          ./native/verify.ps1 -Release -WorkflowIdentity -OfflineCheck -ReportDirectory $env:CHECKS_DIR -Screenshots:($env:CAPTURE_NATIVE -eq 'true')
-          ./native/test-install.ps1 -ReportDirectory $env:CHECKS_DIR
-
       - name: Build solution
         id: build
         run: |
@@ -222,6 +204,27 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./scripts/test-velopack-install.ps1 -ReleasePath artifacts/velopack -OutputPath "$env:CHECKS_DIR/velopack-install-smoke.json"
+
+      # Keep the foreground-sensitive suite on a fresh desktop. Launch
+      # native WebView windows only after the previous installer has exited.
+      - name: Verify native Windows workspace
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+        env:
+          BASE_COMMIT: ${{ github.event.before }}
+          CAPTURE_NATIVE: ${{ inputs.screenshots }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A manual validation always covers the preview. On main, avoid a
+          # cold Rust build when only the current WPF distribution changed.
+          if ($env:BASE_COMMIT -cmatch '^[a-f0-9]{40}$') {
+            git diff --quiet $env:BASE_COMMIT HEAD -- native/ scripts/get-build-version.ps1 GitVersion.yml .github/workflows/windows-checks.yml
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host 'No native workspace or build identity changes.'
+              exit 0
+            }
+          }
+          ./native/verify.ps1 -Release -WorkflowIdentity -OfflineCheck -ReportDirectory $env:CHECKS_DIR -Screenshots:($env:CAPTURE_NATIVE -eq 'true')
+          ./native/test-install.ps1 -ReportDirectory $env:CHECKS_DIR
 
       - name: Upload test reports and logs
         if: ${{ always() }}

@@ -249,6 +249,20 @@ pub fn card_target(windows: &[Target], previous: Option<Identity>) -> Option<&Ta
         .or_else(|| windows.iter().find(|t| Some(t.identity) == previous))
 }
 
+fn in_game_library(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [
+        r"\steamapps\common\",
+        r"\gog games\",
+        r"\xboxgames\",
+        r"\epic games\",
+    ]
+    .iter()
+    .any(|folder| lower.contains(folder))
+        && !lower.contains(r"\epic games\launcher\")
+        && !lower.contains(r"\steamapps\common\steamworks shared\")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,18 +370,4 @@ mod tests {
             .current())
         }
     }
-}
-
-fn in_game_library(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    [
-        r"\steamapps\common\",
-        r"\gog games\",
-        r"\xboxgames\",
-        r"\epic games\",
-    ]
-    .iter()
-    .any(|folder| lower.contains(folder))
-        && !lower.contains(r"\epic games\launcher\")
-        && !lower.contains(r"\steamapps\common\steamworks shared\")
 }
