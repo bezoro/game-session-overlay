@@ -719,8 +719,7 @@ try {
                             id:String(1797188400000-args.offset-i),stamp:String(args.offset+i),folder:"Desktop"
                         }))};
                 }
-                if (cmd === "preview") return "/landscape.png";
-                if (cmd === "view_screenshot")
+                if (cmd === "preview")
                     return (await fetch("/landscape.png")).arrayBuffer();
                 if (cmd === "viewer_bounds") { window.expanded=args.expanded; return; }
                 if (cmd === "session")

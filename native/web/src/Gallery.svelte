@@ -8,9 +8,9 @@
         X,
     } from "@lucide/svelte";
     import { getAbortSignal, onDestroy, tick } from "svelte";
-    import { listings, thumbnails, viewerImages } from "./previews";
+    import { listings, thumbnails, type Photo } from "./previews";
+    import GalleryImage from "./GalleryImage.svelte";
     import { move } from "./navigation";
-    type Photo = { folder: string; id: string; stamp: string | null };
     type Page = {
         photos: Photo[];
         album: string | null;
@@ -128,48 +128,6 @@
     $effect.pre(() => {
         thumbnails.pause(viewer);
     });
-    function preview(item: Photo) {
-        if (demo) return Promise.resolve("/landscape.png");
-        const args = { item, token };
-        return thumbnails.read(getAbortSignal(), () =>
-            invoke<string>("preview", args),
-        );
-    }
-    function fullImage(item: Photo) {
-        const signal = getAbortSignal();
-        const args = { item, token };
-        return viewerImages.read(signal, async () => {
-            const bytes = await invoke<ArrayBuffer>("view_screenshot", args);
-            signal.throwIfAborted();
-            const bitmap = await createImageBitmap(
-                new Blob([bytes], { type: "image/png" }),
-            );
-            if (signal.aborted) {
-                bitmap.close();
-                signal.throwIfAborted();
-            }
-            // The selection can change between decoding and mounting the canvas.
-            signal.addEventListener("abort", () => bitmap.close(), {
-                once: true,
-            });
-            return bitmap;
-        });
-    }
-    function paint(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        const renderer = canvas.getContext("bitmaprenderer");
-        if (renderer) renderer.transferFromImageBitmap(bitmap);
-        else {
-            canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
-            bitmap.close();
-        }
-        return {
-            destroy() {
-                canvas.width = canvas.height = 0;
-            },
-        };
-    }
     function step(delta: number) {
         // A page change clears the old thumbnails, not the current position.
         // Count every bumper press, including during a slow directory read.
@@ -274,14 +232,13 @@
                 void expand(true);
             }}
         >
-            {#if item.stamp === null}Unavailable
+            {#if demo}
+                <img
+                    src="/landscape.png"
+                    alt={i === 0 ? "Screenshot preview" : ""}
+                />
             {:else}
-                {#await preview(item)}…{:then image}
-                    <img
-                        src={image}
-                        alt={i === 0 ? "Screenshot preview" : ""}
-                    />
-                {:catch}Unavailable{/await}
+                <GalleryImage {item} {token} size="thumbnail" />
             {/if}
         </button>
     {/each}
@@ -322,19 +279,10 @@
         <div class="picture">
             {#if selected}
                 {#key selected.folder + selected.id + selected.stamp}
-                    {#if selected.stamp === null}Preview unavailable
-                    {:else if demo}
+                    {#if demo}
                         <img src="/landscape.png" alt="Full screenshot" />
                     {:else}
-                        {#await fullImage(selected)}Loading…{:then bitmap}
-                            <div
-                                class="surface"
-                                role="img"
-                                aria-label="Full screenshot"
-                            >
-                                <canvas use:paint={bitmap}></canvas>
-                            </div>
-                        {:catch}Preview unavailable{/await}
+                        <GalleryImage item={selected} {token} size="viewer" />
                     {/if}
                 {/key}
             {:else if total}
@@ -375,16 +323,9 @@
     }
     .photos .chosen {
         box-shadow: inset 0 0 0 0.12em var(--accent);
-    }
-    .chosen img {
         padding: 0.15em;
     }
-    canvas {
-        display: block;
-    }
-    .surface,
-    img,
-    canvas {
+    img {
         min-width: 0;
         width: 100%;
         height: 100%;

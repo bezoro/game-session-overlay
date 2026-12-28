@@ -58,9 +58,9 @@ fn hidden_gallery_webview() {
         })
         .invoke_handler(|request| {
             match request.message.command() {
-                "gallery" | "preview" | "view_screenshot" | "ready" | "finish_viewer_check" => {
+                "gallery" | "preview" | "ready" | "finish_viewer_check" => {
                     let handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
-                        library::gallery, library::preview, library::view_screenshot,
+                        library::gallery, library::preview,
                         ready, finish_viewer_check
                     ];
                     return handle(request);

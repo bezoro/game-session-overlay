@@ -27,17 +27,16 @@ export async function verifyGallery(browser, url) {
                         ({ id: String(1797188400000 - args.offset - i), stamp: args.offset + i === 28 ? null : String(args.offset + i), folder: "Desktop" })) };
                 }
                 if (cmd === "viewer_bounds") window.expanded = args.expanded;
-                if (cmd === "preview" || cmd === "view_screenshot") {
-                    const small = cmd === "preview";
+                if (cmd === "preview") {
+                    const small = args.size === "thumbnail";
                     const key = (small ? "grid" : "full") + args.item.stamp;
                     window.requests.push(key);
                     if (args.token !== 19) throw Error("Stale token");
                     if (!window.free) await new Promise(resolve => window.waiting.push(resolve));
-                    if (small) return "/landscape.png?" + key;
                     if (key === "full26") return new ArrayBuffer(8);
                     const canvas = document.createElement("canvas");
-                    canvas.width = 3840;
-                    canvas.height = 2160;
+                    canvas.width = small ? 320 : 3840;
+                    canvas.height = small ? 180 : 2160;
                     const ctx = canvas.getContext("2d");
                     ctx.fillStyle = "#6943b0";
                     ctx.fillRect(0, 0, 3840, 2160);
@@ -71,7 +70,7 @@ export async function verifyGallery(browser, url) {
         await image.waitFor();
         assert.deepEqual(await page.evaluate(() => window.requests.slice(3)), ["full25"]);
         await page.keyboard.press("Escape");
-        await page.waitForFunction(() => document.querySelectorAll(".photos img").length === 11);
+        await page.waitForFunction(() => document.querySelectorAll('.photos canvas[width="320"]').length === 11);
         assert.equal(await page.evaluate(() => window.requests.length), 15);
         assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Open screenshot 26");
         await photo(29).click();
@@ -87,6 +86,17 @@ export async function verifyGallery(browser, url) {
         await image.waitFor();
         await page.keyboard.press("Escape");
         await page.waitForFunction(() => window.expanded === false);
+        // A detached page must release its backing surfaces even if something
+        // outside the component still holds the old DOM nodes.
+        await page.evaluate(() => {
+            window.previous = [...document.querySelectorAll('.photos canvas[width="320"]')];
+        });
+        await photo(36).focus();
+        await page.getByRole("button", { name: "Older" }).click();
+        await photo(37).waitFor();
+        assert.equal(await page.evaluate(() => window.previous.length), 11);
+        assert.ok(await page.evaluate(() => window.previous.every(canvas =>
+            !canvas.isConnected && !canvas.width && !canvas.height)));
         assert.deepEqual(errors, []);
     } finally {
         await page.close();

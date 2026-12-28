@@ -156,6 +156,8 @@ With `--demo --startup --verify` on a 1920 × 1080 display, startup suspension a
 
 In a separate Chrome run, 40 gallery open, view, page and close cycles with fixture data retained 724 DOM nodes and 29 event listeners from the first cycle onward. After garbage collection the JS heap changed from 3.98 to 4.22 MB between cycles 10 and 40. This does not measure native image decoding or long-session GPU use.
 
+In a Chrome stress check with 552 distinct synthetic 320 × 180 thumbnails, backing storage after garbage collection rose from 1.61 to 65.59 MiB with data URLs. Binary PNGs drawn to page-owned canvases stayed at 0.18 to 0.19 MiB. A separate 500-cycle 4K check found no retained ImageBitmap objects after closing the viewer. The grid kept one canvas for its single test thumbnail. These are isolated browser measurements. They exclude native and GPU allocations.
+
 ### Deferred and excluded work
 
 Revisit gallery zoom, pan, advanced filters and multi-select, automated HDR per profile, [automatic game-to-profile binding](../src/ApolloOverlay/Session/SessionProfiles.cs) and broader CLI/MCP parity.

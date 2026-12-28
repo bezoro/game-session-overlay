@@ -13,20 +13,18 @@
     try {
         await window.nativeShow(0);
         const { photos: [item] } = await invoke("gallery", { all: true, offset: 0 });
-        for (const command of ["preview", "view_screenshot"]) {
-            const error = await invoke(command, { token: 1, item }).then(() => null, String);
-            if (error !== "Session changed.") throw Error("Stale read accepted by " + command);
+        for (const size of ["thumbnail", "viewer"]) {
+            const error = await invoke("preview", { token: 1, item, size }).then(() => null, String);
+            if (error !== "Session changed.") throw Error("Stale read accepted for " + size);
         }
         (await waitFor(() => button("Screenshot"), "Screenshot")).click();
-        const preview = await waitFor(() => document.querySelector(".photos img"), "thumbnail");
-        await preview.decode();
-        if (preview.naturalWidth !== 320) throw Error("Invalid thumbnail");
+        const preview = await waitFor(() => document.querySelector('.photos canvas[width="320"][height="180"]'), "thumbnail");
         const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
         const durations = [];
         for (let i = 0; i < 12; ++i) {
             const start = performance.now();
             preview.closest("button").click();
-            const canvas = await waitFor(() => document.querySelector(".viewer canvas"), "4K viewer");
+            const canvas = await waitFor(() => document.querySelector('.viewer canvas[width="3840"]'), "4K viewer");
             if (canvas.width !== 3840 || canvas.height !== 2160) throw Error("Unexpected bitmap size");
             ctx.drawImage(canvas, -2222, -999);
             const pixel = ctx.getImageData(0, 0, 1, 1).data.join(",");

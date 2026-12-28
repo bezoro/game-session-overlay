@@ -1,5 +1,4 @@
 use super::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs,
     path::PathBuf,

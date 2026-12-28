@@ -233,12 +233,20 @@ impl Photo {
     }
 }
 
-async fn read_image(
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewSize {
+    Thumbnail,
+    Viewer,
+}
+
+#[tauri::command]
+pub async fn preview(
     window: WebviewWindow,
     item: Photo,
     token: u32,
-    decode: fn(std::io::BufReader<fs::File>) -> Result<Vec<u8>, String>,
-) -> Result<Vec<u8>, String> {
+    size: PreviewSize,
+) -> Result<tauri::ipc::Response, String> {
     let dir = folder(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let current = || desktop::GENERATION.load(Ordering::Acquire) == token;
@@ -246,30 +254,18 @@ async fn read_image(
             return Err("Session changed.".into());
         }
         let (_base, _album, file) = item.open(&dir)?;
-        let bytes = decode(std::io::BufReader::new(file))?;
+        let input = std::io::BufReader::new(file);
+        let bytes = match size {
+            PreviewSize::Thumbnail => thumbnail(input, 320)?,
+            PreviewSize::Viewer => viewer_png(input)?,
+        };
         if !current() {
             return Err("Session changed.".into());
         }
-        Ok(bytes)
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
     .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn preview(window: WebviewWindow, item: Photo, token: u32) -> Result<String, String> {
-    let bytes = read_image(window, item, token, |input| thumbnail(input, 320)).await?;
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-}
-
-#[tauri::command]
-pub async fn view_screenshot(
-    window: WebviewWindow,
-    item: Photo,
-    token: u32,
-) -> Result<tauri::ipc::Response, String> {
-    let bytes = read_image(window, item, token, viewer_png).await?;
-    Ok(tauri::ipc::Response::new(bytes))
 }
 
 // Only the Shell may dispose of a confirmed screenshot. No unlink fallback.

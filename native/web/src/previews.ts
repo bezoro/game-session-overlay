@@ -1,3 +1,5 @@
+export type Photo = { folder: string; id: string; stamp: string | null };
+
 // WebView IPC does not cancel a native read after dispatch. Bound that work
 // across gallery mounts and drop obsolete requests while they are still queued.
 class PreviewQueue {
