@@ -1062,8 +1062,12 @@ try {
     await steam.getByRole("button", { name: "System", exact: true }).click();
     await steam.mouse.move(0, 0);
     await steam.locator(".row").filter({ hasText: "XInput" }).waitFor();
-    if (process.env.GSO_PAD_SCREENSHOT)
-        await steam.screenshot({ path: process.env.GSO_PAD_SCREENSHOT });
+    if (process.env.GSO_PAD_SCREENSHOT) {
+        await steam.getByRole("status").waitFor({ state: "hidden", timeout: 5000 });
+        await steam.locator(".row").filter({ hasText: "XInput" })
+            .evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
+        await steam.screenshot({ path: process.env.GSO_PAD_SCREENSHOT, animations: "disabled" });
+    }
     assert.equal((await steam.locator(".battery").textContent()).trim(), "");
     assert.equal(
         await steam.locator(".battery").getAttribute("title"),

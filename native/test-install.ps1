@@ -37,15 +37,21 @@ $actualReport = Join-Path $reports 'native-build.json'
 $fixtureReports = Join-Path $work 'fixture-reports'
 $fixtureReport = Join-Path $fixtureReports 'native-build.json'
 
-function Invoke-PackageTool([string]$Program,[string[]]$Arguments) {
+function Invoke-PackageTool([string]$Program,[string[]]$Arguments, [string]$Stage) {
+    $log = Join-Path $work "$Stage.log"
+    $Arguments += @('--log',$log)
+    Write-Host "Testing native $Stage."
     $command = $Arguments | ForEach-Object {
         if ($_.Contains('"')) { throw 'Unexpected quote in package input.' }
         '"' + $_ + '"'
     }
     $process = Start-Process -FilePath $Program -WindowStyle Hidden -ArgumentList $command -WorkingDirectory $work -PassThru
-    if (!$process.WaitForExit(90000) -or $process.ExitCode -ne 0) {
-        throw "Package command did not complete successfully for $Program."
+    if (!$process.WaitForExit(90000)) { throw "Native $Stage exceeded 90 seconds." }
+    if ($process.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 16 | Write-Host }
+        throw "Native $Stage failed with exit code $($process.ExitCode)."
     }
+    Write-Host "Native $Stage completed."
 }
 
 function Confirm-InstalledBuild([string]$Report) {
@@ -81,21 +87,23 @@ function Start-InstalledCheck {
 }
 
 function Apply-NativePackage($Package, [string]$Report, [string]$Label) {
+    # Velopack drops superseded packages during startup. Stage a rollback
+    # only after startup cleanup has finished and a real frame was reported.
+    $process = Start-InstalledCheck
     $cache = Join-Path $root 'packages'
     $staged = Join-Path $cache (Split-Path -Leaf $Package.Package)
     Copy-Item -LiteralPath $Package.Package -Destination $staged -Force
     if ((Get-FileHash -LiteralPath $staged).Hash -ine $Package.PackageSha256) { throw 'Staged package changed.' }
     # The native verification session exits normally after its visibility checks.
-    $process = Start-InstalledCheck
     Invoke-PackageTool $updater @('apply','--package',$staged,'--rootDir',$root,
-        '--waitPid',[string]$process.Id,'--silent','--norestart','--log',(Join-Path $work "$Label.log"))
+        '--waitPid',[string]$process.Id,'--silent','--norestart') $Label
     if (!$process.HasExited -or $process.ExitCode -ne 0) { throw 'The original host failed to shut down normally.' }
     Confirm-InstalledBuild $Report
     if (!(Test-Path -LiteralPath $link)) { throw 'Update lost the startup choice.' }
 }
 
 function Remove-TestInstall {
-    Invoke-PackageTool $updater @('uninstall','--silent','--rootDir',$root,'--log',(Join-Path $work 'uninstall.log'))
+    Invoke-PackageTool $updater @('uninstall','--silent','--rootDir',$root) 'uninstall'
     for ($i = 0; $i -lt 80; $i++) {
         if (!(Test-Path -LiteralPath $hostExe) -and !(Test-Path -LiteralPath $key) -and
             !(Test-Path -LiteralPath $link) -and !(Test-Path -LiteralPath $startMenu)) { return }
@@ -128,7 +136,7 @@ try {
     }
 
     if ((Get-FileHash -LiteralPath $first.Setup).Hash -cne $first.SetupSha256) { throw 'Setup changed.' }
-    Invoke-PackageTool $first.Setup @('--silent','--installto',$root,'--log',(Join-Path $work 'install.log'))
+    Invoke-PackageTool $first.Setup @('--silent','--installto',$root) 'install'
     Confirm-InstalledBuild $firstReport
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($link)
@@ -138,12 +146,18 @@ try {
     Apply-NativePackage $second $secondReport 'upgrade'
     Apply-NativePackage $first $firstReport 'rollback'
     $restored = Start-InstalledCheck
+    # A second startup must exit without taking the active Guide listener.
+    $duplicate = Start-Process -FilePath $hostExe -WindowStyle Hidden -ArgumentList '--startup --guide --demo' -PassThru
+    if (!$duplicate.WaitForExit(6000) -or $duplicate.ExitCode -ne 0 -or $restored.HasExited) {
+        throw 'The installed host did not retain its single-instance activation event.'
+    }
     if (!$restored.WaitForExit(35000) -or $restored.ExitCode -ne 0) { throw 'Restored application failed.' }
     Remove-TestInstall
     [ordered]@{
         installed = $first.Version
         upgraded = $second.Version
         restored = $first.Version
+        singleInstance = $true
         removed = $true
         setupBytes = $candidate.SetupBytes
         packageBytes = $candidate.PackageBytes
