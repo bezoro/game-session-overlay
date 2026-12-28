@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+
+// Stall native reads while paging through two hidden grids. Only a bounded
+// number of IPC calls can be in flight, even when the disk cannot keep up.
+export async function verifyGallery(browser, url) {
+    const page = await browser.newPage({ viewport: { width: 558, height: 964 }, reducedMotion: "reduce" });
+    const errors = [];
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", e => errors.push(e.message));
+    await page.addInitScript(() => {
+        window.isTauri = true;
+        window.requests = [];
+        window.listings = [];
+        window.waiting = [];
+        window.__TAURI_INTERNALS__ = {
+            transformCallback: () => 1,
+            async invoke(cmd, args) {
+                if (cmd === "ready") return window.nativeShow(19);
+                if (cmd === "session")
+                    return { generation: 19, demo: false, windows: [], foreground: null, controller: null };
+                if (cmd === "mixer") return { channels: [], microphone: null };
+                if (cmd === "gallery") {
+                    window.listings.push(args.offset);
+                    if (args.offset && !window.freeList)
+                        await new Promise(resolve => window.resumeList = resolve);
+                    return { album: null, total: 108, status: null, photos: Array.from({ length: 12 }, (_, i) =>
+                        ({ id: String(1797188400000 - args.offset - i), stamp: args.offset + i === 28 ? null : String(args.offset + i), folder: "Desktop" })) };
+                }
+                if (cmd === "viewer_bounds") window.expanded = args.expanded;
+                if (cmd === "preview" || cmd === "view_screenshot") {
+                    const small = cmd === "preview";
+                    const key = (small ? "grid" : "full") + args.item.stamp;
+                    window.requests.push(key);
+                    if (args.token !== 19) throw Error("Stale token");
+                    if (!window.free) await new Promise(resolve => window.waiting.push(resolve));
+                    if (small) return "/landscape.png?" + key;
+                    if (key === "full26") return new ArrayBuffer(8);
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 3840;
+                    canvas.height = 2160;
+                    const ctx = canvas.getContext("2d");
+                    ctx.fillStyle = "#6943b0";
+                    ctx.fillRect(0, 0, 3840, 2160);
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+                    return blob.arrayBuffer();
+                }
+            }
+        };
+    });
+    try {
+        await page.goto(url);
+        await page.getByRole("button", { name: "Screenshot", exact: true }).click();
+        const photo = n => page.getByLabel("Open screenshot " + n, { exact: true });
+        const label = n => page.locator(".viewer .caption span").getByText(n + " / 108", { exact: true }).waitFor();
+        const image = page.locator('.viewer canvas[width="3840"][height="2160"]');
+        await photo(1).click();
+        await label(1);
+        for (let n = 2; n <= 26; n++) await page.keyboard.press("PageDown");
+        await page.waitForFunction(() => !!window.resumeList);
+        await page.evaluate(() => {
+            window.freeList = true;
+            window.resumeList();
+        });
+        await label(26);
+        assert.deepEqual(await page.evaluate(() => window.listings), [0, 12, 24]);
+        assert.deepEqual(await page.evaluate(() => window.requests), ["grid0", "grid1", "full0"]);
+        await page.evaluate(() => {
+            window.free = true;
+            window.waiting.splice(0).forEach(resolve => resolve());
+        });
+        await image.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.requests.slice(3)), ["full25"]);
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.querySelectorAll(".photos img").length === 11);
+        assert.equal(await page.evaluate(() => window.requests.length), 15);
+        assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Open screenshot 26");
+        await photo(29).click();
+        await label(29);
+        await page.getByText("Preview unavailable", { exact: true }).waitFor();
+        assert.ok(await page.getByLabel("Move to Recycle Bin").isDisabled());
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => window.expanded === false);
+        await photo(27).click();
+        await page.getByText("Preview unavailable", { exact: true }).waitFor();
+        await page.keyboard.press("PageUp");
+        await label(26);
+        await image.waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => window.expanded === false);
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+}

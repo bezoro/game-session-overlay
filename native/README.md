@@ -24,7 +24,7 @@ The browser checks use installed Chrome. Set GSO_SCREENSHOTS to an existing dire
 
 Omit --demo to use real Windows applications, audio and playback. Window actions and volume changes then affect the desktop. Ctrl+Alt+F10 toggles visibility and Ctrl+Alt+F11 exits. For portable builds use --guide only when another overlay does not own the controller shortcut. The installed native build enables Guide support automatically and uses the saved activation preference. The --verify flag cycles visibility and records timing beside the executable. Pair it with --demo for UI verification.
 
-Profiles live in WebView storage. The host does not import installed settings. It uses placeholder artwork and the previous foreground window as session context. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls. This build has no installer, update feed, CLI or MCP replacement. Keep the installed application for those features.
+Profiles live in WebView storage. The host reads local artwork for recognized games and uses a fallback when no art is available. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls.
 Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes.
 
 Use --startup --guide to start hidden and open on Guide release. Add `--diagnostics` to record controller availability, focus and timing events in `session.log` beside the executable. Both `--diagnostics` and `--verify` enable the log. A normal launch creates no logger. The worker keeps up to 128 pending events and compacts the file at 1 MiB, keeping approximately the last half. It skips unrelated files and links, retries on the next event after a write failure and spends at most 200 ms waiting for pending events at exit. With automation enabled, `gso status` and MCP `get_status` report failures and dropped events for this process.
@@ -66,6 +66,10 @@ Select the cover in Session to view Windows media sessions. Choose a player to k
 ### Screenshots
 
 Session → Screenshot → Capture this display saves the entire overlay monitor, including other visible windows, to Pictures/Game Session Overlay. The host waits for button release, hides the panel and checks that the previous window regained focus. Reopen Screenshot to browse the current game or All screenshots, twelve per page. Captures without a verified game on the selected display use the Desktop album. Deleting an image requires confirmation and uses the Recycle Bin. Protected content and exclusive fullscreen applications may produce blank images.
+
+Open a thumbnail and use LB/RB or Page Up/Page Down to browse. Back returns to the selected thumbnail. The viewer uses the original PNG for 4K captures up to 4096 pixels on the longer edge, 8,847,360 pixels total and 32 MiB compressed. Larger supported captures use a reduced preview. The file on disk remains unchanged. Unavailable files keep their position on the page and cannot be recycled from a stale selection.
+
+After building the frontend, run `cargo test --locked --bin game-session-overlay -- --ignored --nocapture --test-threads=1 hidden_gallery_webview full_resolution_gallery_fixture` to verify the original pixels and thumbnail dimensions through an isolated, hidden WebView2 window and in memory. The separate `live_recycle_fixture` check sends one generated temporary file to the Windows Recycle Bin.
 
 ### Controller keyboard and battery
 

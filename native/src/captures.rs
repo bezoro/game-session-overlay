@@ -9,6 +9,13 @@ use std::{
 use windows_sys::Win32::Foundation::RECT;
 
 static RESULT: Mutex<Option<&'static str>> = Mutex::new(None);
+
+#[cfg(test)]
+mod viewer_check;
+#[cfg(test)]
+use viewer_check::folder;
+
+#[cfg(not(test))]
 fn folder(window: &WebviewWindow) -> Result<PathBuf, String> {
     Ok(window
         .app_handle()
@@ -48,14 +55,17 @@ pub mod library;
 use crate::documents::pin_folder;
 use library::album_on;
 
-// Decode one row at a time so a 4K original never crosses the WebView bridge.
-fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result<Vec<u8>, String> {
-    let mut reader = png::Decoder::new(input)
-        .read_info()
-        .map_err(|e| e.to_string())?;
+fn screenshot_reader<R: std::io::BufRead + std::io::Seek>(
+    input: R,
+) -> Result<png::Reader<R>, String> {
+    let mut decoder = png::Decoder::new(input);
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
+    let reader = decoder.read_info().map_err(|e| e.to_string())?;
     let info = reader.info();
     let (w, h) = (info.width, info.height);
     if info.interlaced
+        || info.animation_control.is_some()
         || info.color_type != png::ColorType::Rgb
         || info.bit_depth != png::BitDepth::Eight
         || w > 16384
@@ -64,8 +74,15 @@ fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result
     {
         return Err("Unsupported screenshot".into());
     }
+    Ok(reader)
+}
+
+// Keep only sampled RGB rows while generating the grid or a reduced preview.
+fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result<Vec<u8>, String> {
+    let mut reader = screenshot_reader(input)?;
+    let (w, h) = (reader.info().width, reader.info().height);
     let step = w.max(h).div_ceil(limit);
-    let mut pixels = Vec::new();
+    let mut pixels = Vec::with_capacity((w.div_ceil(step) * h.div_ceil(step) * 3) as usize);
     for y in 0..h {
         let row = reader
             .next_row()
@@ -79,6 +96,34 @@ fn thumbnail(input: impl std::io::BufRead + std::io::Seek, limit: u32) -> Result
     }
     let mut bytes = Vec::new();
     encode(&mut bytes, w.div_ceil(step), h.div_ceil(step), &pixels)?;
+    Ok(bytes)
+}
+
+// The viewer decodes the compressed PNG once in WebView. Bound both the
+// transfer and decoded surface, even for an image replaced outside the app.
+fn viewer_png(mut input: impl std::io::BufRead + std::io::Seek) -> Result<Vec<u8>, String> {
+    use std::io::{Read, SeekFrom};
+    let (width, height) = {
+        let reader = screenshot_reader(&mut input)?;
+        (reader.info().width, reader.info().height)
+    };
+    let size = input.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    input.rewind().map_err(|e| e.to_string())?;
+    let edge = width.max(height);
+    if edge > 4096 || u64::from(width) * u64::from(height) > 4096 * 2160 || size > 32 * 1024 * 1024
+    {
+        // The reader accepts up to 34 million pixels. Sampling at least every
+        // other row and column also caps square and ultrawide captures.
+        return thumbnail(input, 4096.min(edge.div_ceil(2)));
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    input
+        .take(size)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != size || !bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82") {
+        return Err("Incomplete screenshot.".into());
+    }
     Ok(bytes)
 }
 
@@ -305,6 +350,57 @@ mod tests {
             fs::remove_file(file.unwrap().path()).unwrap();
         }
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn viewer_preserves_original_and_rejects_truncated_or_unrecognized_pngs() {
+        use std::io::Cursor;
+        let mut png = Vec::new();
+        encode(&mut png, 16, 9, &[123; 16 * 9 * 3]).unwrap();
+        assert_eq!(viewer_png(Cursor::new(&png)).unwrap(), png);
+        png.pop();
+        assert!(viewer_png(Cursor::new(&png)).is_err());
+        assert!(viewer_png(Cursor::new(b"not a PNG")).is_err());
+    }
+
+    #[test]
+    fn viewer_limits_oversized_images_in_both_orientations() {
+        use std::io::Cursor;
+        for (w, h) in [(4608, 4), (4, 4608)] {
+            let mut png = Vec::new();
+            encode(&mut png, w, h, &vec![33; (w * h * 3) as usize]).unwrap();
+            let shown = viewer_png(Cursor::new(&png)).unwrap();
+            let reader = screenshot_reader(Cursor::new(shown)).unwrap();
+            assert_eq!((reader.info().width, reader.info().height), (w / 2, h / 2));
+        }
+    }
+
+    #[test]
+    #[ignore = "Generates and compares a full 4K screenshot in memory"]
+    fn full_resolution_gallery_fixture() {
+        use std::{io::Cursor, time::Instant};
+        let mut png = Vec::new();
+        viewer_check::write_chart(&mut png);
+        let start = Instant::now();
+        let half = thumbnail(Cursor::new(&png), 1920).unwrap();
+        let sampled = start.elapsed();
+        let start = Instant::now();
+        let shown = viewer_png(Cursor::new(&png)).unwrap();
+        let original = start.elapsed();
+        assert_eq!(shown, png);
+        let preview = thumbnail(Cursor::new(&png), 320).unwrap();
+        for (bytes, dims) in [
+            (half, (1920, 1080)),
+            (shown, (3840, 2160)),
+            (preview, (320, 180)),
+        ] {
+            let reader = screenshot_reader(Cursor::new(bytes)).unwrap();
+            assert_eq!((reader.info().width, reader.info().height), dims);
+        }
+        eprintln!(
+            "{}-byte in-memory PNG: 1920 resample {sampled:?}, 3840 original {original:?}",
+            png.len()
+        );
     }
 
     #[test]

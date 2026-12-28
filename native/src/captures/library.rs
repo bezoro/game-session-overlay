@@ -73,7 +73,7 @@ fn valid_folder(name: &str) -> bool {
 pub struct Photo {
     folder: String,
     id: String,
-    stamp: String,
+    stamp: Option<String>,
 }
 
 fn photo(dir: &Path, id: &str) -> Result<(fs::File, String), String> {
@@ -82,6 +82,9 @@ fn photo(dir: &Path, id: &str) -> Result<(fs::File, String), String> {
     }
     let f = OpenOptions::new()
         .read(true)
+        // Protect the bytes being decoded, but let the Shell recycle a selected
+        // file while a previous thumbnail read still owns the old handle.
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(dir.join(format!("gso-{id}.png")))
         .map_err(|e| e.to_string())?;
@@ -150,12 +153,13 @@ fn page(root: &Path, album: Option<String>, all: bool, offset: usize) -> Result<
     out.total = entries.len();
     for (id, folder) in entries.into_iter().skip(offset).take(12) {
         let dir = root.join(&folder);
-        let Ok(_folder) = pin_folder(&dir) else {
-            continue;
-        };
-        if let Ok((_, stamp)) = photo(&dir, &id) {
-            out.photos.push(Photo { folder, id, stamp });
-        }
+        // Keep the slot even when a file is locked or disappeared after
+        // enumeration. Removing it would shift the following page boundary.
+        let stamp = pin_folder(&dir)
+            .and_then(|_folder| photo(&dir, &id))
+            .ok()
+            .map(|(_, stamp)| stamp);
+        out.photos.push(Photo { folder, id, stamp });
     }
     Ok(out)
 }
@@ -222,26 +226,50 @@ impl Photo {
         let dir = root.join(&self.folder);
         let album = pin_folder(&dir)?;
         let (file, stamp) = photo(&dir, &self.id)?;
-        if stamp != self.stamp {
+        if self.stamp.as_ref() != Some(&stamp) {
             return Err("Screenshot changed.".into());
         }
         Ok((base, album, file))
     }
 }
 
-#[tauri::command]
-pub async fn preview(window: WebviewWindow, item: Photo, small: bool) -> Result<String, String> {
+async fn read_image(
+    window: WebviewWindow,
+    item: Photo,
+    token: u32,
+    decode: fn(std::io::BufReader<fs::File>) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
     let dir = folder(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let current = || desktop::GENERATION.load(Ordering::Acquire) == token;
+        if !current() {
+            return Err("Session changed.".into());
+        }
         let (_base, _album, file) = item.open(&dir)?;
-        let bytes = thumbnail(
-            std::io::BufReader::new(file),
-            if small { 320 } else { 1920 },
-        )?;
-        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+        let bytes = decode(std::io::BufReader::new(file))?;
+        if !current() {
+            return Err("Session changed.".into());
+        }
+        Ok(bytes)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn preview(window: WebviewWindow, item: Photo, token: u32) -> Result<String, String> {
+    let bytes = read_image(window, item, token, |input| thumbnail(input, 320)).await?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn view_screenshot(
+    window: WebviewWindow,
+    item: Photo,
+    token: u32,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = read_image(window, item, token, viewer_png).await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 // Only the Shell may dispose of a confirmed screenshot. No unlink fallback.
@@ -349,11 +377,26 @@ fn albums_separate_games_and_reject_changed_images() {
     assert_eq!(all.total, 102);
     assert_eq!(all.photos[0].folder, "");
     assert_eq!(page(&root, Some(other), false, 0).unwrap().total, 0);
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&files[99])
+        .unwrap();
+    let first = page(&root, Some(game.clone()), false, 0).unwrap();
+    assert_eq!(first.photos.len(), 12);
+    assert_eq!(first.photos[1].id, "1700000000099");
+    assert!(first.photos[1].stamp.is_none());
+    assert!(first.photos[2].stamp.is_some());
+    drop(locked);
+    assert!(first.photos[1].open(&root).is_err());
     let last = page(&root, Some(game.clone()), false, 96).unwrap();
     assert_eq!(last.total, 101);
     assert_eq!(last.photos.len(), 5);
     let item = last.photos.last().unwrap();
+    let read = item.open(&root).unwrap();
     assert!(item.open(&root).is_ok());
+    assert!(OpenOptions::new().write(true).open(&files[0]).is_err());
+    drop(read);
     fs::write(&files[0], b"replaced").unwrap();
     assert!(item.open(&root).is_err());
     assert!(recycle_one(&root, item, || panic!()).is_err());
@@ -392,7 +435,9 @@ fn live_recycle_fixture() {
     assert!(recycle_one(&root, &entry, || false).is_err());
     assert!(path.exists());
     let before = count();
+    let active_thumbnail = entry.open(&root).unwrap();
     recycle_one(&root, &entry, || true).unwrap();
+    drop(active_thumbnail);
     assert!(!path.exists());
     fs::remove_dir(&root).unwrap();
     assert!(count() > before, "Missing Recycle Bin receipt");

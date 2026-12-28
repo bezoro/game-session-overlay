@@ -7,9 +7,10 @@
         Trash2,
         X,
     } from "@lucide/svelte";
-    import { onDestroy, tick } from "svelte";
+    import { getAbortSignal, onDestroy, tick } from "svelte";
+    import { listings, thumbnails, viewerImages } from "./previews";
     import { move } from "./navigation";
-    type Photo = { folder: string; id: string; stamp: string };
+    type Photo = { folder: string; id: string; stamp: string | null };
     type Page = {
         photos: Photo[];
         album: string | null;
@@ -31,6 +32,7 @@
     } = $props();
     let all = $state(false),
         offset = $state(0),
+        total = $state(0),
         index = $state(0),
         revision = $state(0);
     let page = $state<Page>(),
@@ -64,6 +66,7 @@
     }
     $effect(() => {
         const args = { all, offset };
+        const signal = getAbortSignal();
         void revision;
         let current = true,
             timer: number;
@@ -76,11 +79,16 @@
                           total: demoPhotos.length,
                           status: null,
                       }
-                    : await invoke<Page>("gallery", args);
+                    : await listings.read(signal, () =>
+                          invoke<Page>("gallery", args),
+                      );
                 if (!current) return;
                 if (!result?.photos) throw new Error("Gallery unavailable");
+                total = result.total;
                 if (args.offset && args.offset >= result.total) {
-                    offset = Math.max(0, args.offset - pageSize);
+                    offset =
+                        Math.max(0, Math.ceil(result.total / pageSize) - 1) *
+                        pageSize;
                     return;
                 }
                 page = result;
@@ -105,6 +113,7 @@
             } catch {
                 if (current) {
                     page = undefined;
+                    total = 0;
                     status = "Gallery unavailable";
                     if (viewer) void expand(false);
                 }
@@ -116,14 +125,56 @@
             clearTimeout(timer);
         };
     });
-    function preview(item: Photo, small: boolean) {
-        return demo
-            ? Promise.resolve("/landscape.png")
-            : invoke<string>("preview", { item, small });
+    $effect.pre(() => {
+        thumbnails.pause(viewer);
+    });
+    function preview(item: Photo) {
+        if (demo) return Promise.resolve("/landscape.png");
+        const args = { item, token };
+        return thumbnails.read(getAbortSignal(), () =>
+            invoke<string>("preview", args),
+        );
+    }
+    function fullImage(item: Photo) {
+        const signal = getAbortSignal();
+        const args = { item, token };
+        return viewerImages.read(signal, async () => {
+            const bytes = await invoke<ArrayBuffer>("view_screenshot", args);
+            signal.throwIfAborted();
+            const bitmap = await createImageBitmap(
+                new Blob([bytes], { type: "image/png" }),
+            );
+            if (signal.aborted) {
+                bitmap.close();
+                signal.throwIfAborted();
+            }
+            // The selection can change between decoding and mounting the canvas.
+            signal.addEventListener("abort", () => bitmap.close(), {
+                once: true,
+            });
+            return bitmap;
+        });
+    }
+    function paint(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const renderer = canvas.getContext("bitmaprenderer");
+        if (renderer) renderer.transferFromImageBitmap(bitmap);
+        else {
+            canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+            bitmap.close();
+        }
+        return {
+            destroy() {
+                canvas.width = canvas.height = 0;
+            },
+        };
     }
     function step(delta: number) {
-        if (!page?.total || busy) return;
-        const next = (offset + index + delta + page.total) % page.total;
+        // A page change clears the old thumbnails, not the current position.
+        // Count every bumper press, including during a slow directory read.
+        if (!total || busy) return;
+        const next = (offset + index + delta + total) % total;
         const start = next - (next % pageSize);
         index = next - start;
         if (start !== offset) {
@@ -223,9 +274,15 @@
                 void expand(true);
             }}
         >
-            {#await preview(item, true)}…{:then image}
-                <img src={image} alt={i === 0 ? "Screenshot preview" : ""} />
-            {:catch}Unavailable{/await}
+            {#if item.stamp === null}Unavailable
+            {:else}
+                {#await preview(item)}…{:then image}
+                    <img
+                        src={image}
+                        alt={i === 0 ? "Screenshot preview" : ""}
+                    />
+                {:catch}Unavailable{/await}
+            {/if}
         </button>
     {/each}
 </div>
@@ -250,7 +307,7 @@
                 Older<ChevronRight />
             </button>
             <button
-                disabled={busy}
+                disabled={busy || selected.stamp === null}
                 aria-label="Move to Recycle Bin"
                 onclick={() => remove(selected!)}
             >
@@ -264,11 +321,24 @@
         <button onclick={() => expand(false)}><X />Back</button>
         <div class="picture">
             {#if selected}
-                {#key selected.stamp}
-                    {#await preview(selected, false)}Loading…{:then image}
-                        <img src={image} alt="Full screenshot" />
-                    {:catch}Preview unavailable{/await}
+                {#key selected.folder + selected.id + selected.stamp}
+                    {#if selected.stamp === null}Preview unavailable
+                    {:else if demo}
+                        <img src="/landscape.png" alt="Full screenshot" />
+                    {:else}
+                        {#await fullImage(selected)}Loading…{:then bitmap}
+                            <div
+                                class="surface"
+                                role="img"
+                                aria-label="Full screenshot"
+                            >
+                                <canvas use:paint={bitmap}></canvas>
+                            </div>
+                        {:catch}Preview unavailable{/await}
+                    {/if}
                 {/key}
+            {:else if total}
+                Loading {offset + index + 1} / {total}…
             {/if}
         </div>
         {#if status}<p role="status">{status}</p>{/if}
@@ -309,7 +379,13 @@
     .chosen img {
         padding: 0.15em;
     }
-    img {
+    canvas {
+        display: block;
+    }
+    .surface,
+    img,
+    canvas {
+        min-width: 0;
         width: 100%;
         height: 100%;
         object-fit: contain;
@@ -343,6 +419,7 @@
         display: grid;
         place-items: center;
         min-height: 0;
+        grid-template-columns: minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
     }
     .viewer .controls,

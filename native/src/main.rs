@@ -1084,6 +1084,7 @@ fn main() {
             captures::library::viewer_bounds,
             captures::library::recycle,
             captures::library::preview,
+            captures::library::view_screenshot,
             configure_controls,
             pointer::start_pointer_trial,
             pointer::stop_pointer_trial,
