@@ -1,6 +1,7 @@
 <script lang="ts">
     import { Delete, ArrowBigUp, Keyboard } from "@lucide/svelte";
-    let { destination, send, fallback, local=false }: {
+    let { destination, send, fallback, local=false, limit=256 }: {
+        limit?: number;
         local?: boolean;
         destination?: string;
         send: (text: string) => void;
@@ -13,7 +14,7 @@
         ? ["1234567890", "@#$%&*()-+", "!?.,:;_=/", "áéíóúãõç"]
         : ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"]);
     function add(key: string) {
-        if (text.length < 256) text += key;
+        if (text.length + key.length <= limit) text += key;
     }
 </script>
 

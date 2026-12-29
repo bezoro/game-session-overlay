@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 import { verifyUpdates } from "./updates.test.mjs";
 import { verifyGallery } from "./gallery.test.mjs";
 import { verifyPlaynite } from "./playnite.test.mjs";
+import { verifyProfiles } from "./profiles.test.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
@@ -445,6 +446,12 @@ try {
     assert.equal(await profileRequest("Desktop"),"Desktop");
     assert.equal(await control.evaluate(() => window.panel.route), "Apps");
     await tabByName("System");
+    assert.equal(await profileRequest("Living room"), "Living room");
+    const undoAutomation = control.getByRole("button", {name:/Undo profile switch/});
+    assert.match(await undoAutomation.innerText(), /Desktop/);
+    await undoAutomation.click();
+    await control.waitForFunction(() => window.panel.current === "Desktop");
+    assert.equal(await undoAutomation.count(), 0);
     assert.equal(await profileRequest("Living room"), "Living room");
     assert.equal(await profileRequest("Desktop","expired"), null);
     assert.equal(await profileRequest("Missing"), null);
@@ -1408,6 +1415,7 @@ try {
     await verifyUpdates(browser, server.resolvedUrls.local[0]);
     await verifyGallery(browser, server.resolvedUrls.local[0]);
     await verifyPlaynite(browser, server.resolvedUrls.local[0]);
+    await verifyProfiles(browser, server.resolvedUrls.local[0]);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
     );

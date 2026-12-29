@@ -55,6 +55,12 @@ While a controller owns the focused overlay, the host temporarily moves a statio
 
 Use **System → Edit profile** to name a profile and remember the current game output and its Windows volume. Saving the profile or selecting it does not change audio. **Apply audio** asks for confirmation, switches both game and media defaults and then applies the saved level. Mute is independent. **Quick access** adds, hides and reorders Playnite, Steam Big Picture, Task View and Game Bar per profile. Task View and Game Bar use the corresponding Windows shortcuts.
 
+To rename from the couch, select the **Profile name** field in **Edit profile** and press **A**. Compose up to 24 characters. **Accept** puts the name in the editor and focuses **Rename**. Press **A** again to save, or **B** inside the keyboard to cancel. This keyboard never types into a game.
+
+**System → Undo profile switch** goes back to the previous profile. Each profile keeps its own edits, including changes made after the switch. Switching and undoing a switch leave Windows audio alone. Deleting the previous profile clears this option.
+
+**System → Edit profile → Undo profile audio** asks before restoring the last confirmed profile audio change. Game and media can return to different outputs. The overlay first checks that the Windows defaults still match and the previous outputs are available. It restores the selected device's own level only if the precise volume still matches the applied value. Mute stays unchanged. If an output is missing, reconnect it and retry. Both undo actions last while the app runs, including when the panel is hidden.
+
 ### Playnite location
 
 With **Automatic** selected, the Playnite shortcut switches to an open Playnite Fullscreen window or looks for the app in the default Playnite folders under Local AppData and Program Files. To use a portable copy, open **System → Quick access → Playnite location → Browse folders** in a standard session. Select a local drive and open the folder containing `Playnite.FullscreenApp.exe`. Use **A** to open a folder, **B** to go up one level and **Use this folder** to confirm your choice. Selecting a folder does not launch the app.

@@ -43,6 +43,12 @@ export interface Playback {
     defaults: { game: string; media: string };
     master: Channel | null;
 }
+export interface AudioUndo {
+    previous: Playback["defaults"];
+    output: string;
+    level: { before: number; applied: number } | null;
+}
+export type RestoredAudio = "complete" | "keptVolume" | "keptOutputs";
 export interface Mixer {
     channels: Channel[];
     microphone: { id: string; muted: boolean } | null;
@@ -76,6 +82,12 @@ export const desktop = {
     outputs: () => invoke<Playback>("playback_devices"),
     output: (expected: Playback["defaults"], id: string, token: number) =>
         invoke<void>("select_output", { expected, id, token }),
+    applyAudio: (expected: Playback["defaults"], id: string, percent: number, token: number) =>
+        invoke<{undo: AudioUndo | null; volumeConfirmed: boolean}>(
+            "apply_profile_audio", { expected, id, percent, token },
+        ),
+    undoAudio: (undo: AudioUndo, token: number) =>
+        invoke<RestoredAudio>("undo_profile_audio", { undo, token }),
     master: (
         id: string,
         change: { percent: number } | { muted: boolean },

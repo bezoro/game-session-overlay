@@ -1110,6 +1110,8 @@ fn main() {
             desktop::mixer,
             desktop::playback_devices,
             desktop::select_output,
+            desktop::apply_profile_audio,
+            desktop::undo_profile_audio,
             desktop::change_master,
             desktop::change_volume,
             desktop::microphone,

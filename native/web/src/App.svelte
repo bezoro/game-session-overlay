@@ -1,5 +1,6 @@
 <script lang="ts">
-    import type { Playback } from "./desktop";
+    import type { AudioUndo, Playback, RestoredAudio } from "./desktop";
+    import { describeUndo, demoAudio } from "./profileAudio";
     import { onMount, tick } from "svelte";
     import KeyboardPanel from "./KeyboardPanel.svelte";
     import { MousePointer2 } from "@lucide/svelte";
@@ -47,6 +48,7 @@
         Palette,
         Check,
         RefreshCw,
+        Undo2,
     } from "@lucide/svelte";
     import Brand from "./Brand.svelte";
     import Volume from "./Volume.svelte";
@@ -261,11 +263,14 @@
             )?.focus();
     }
     function save() {
+        localStorage.setItem("profiles.v1", JSON.stringify(profiles));
+        updatePlacement();
+    }
+    function updatePlacement() {
         if (native)
             invoke("guide_display", {
                 placement: placementValue(),
             }).catch(notify);
-        localStorage.setItem("profiles.v1", JSON.stringify(profiles));
         if (native)
             invoke("set_side", { right: profile.side === "Right" }).catch(
                 notify,
@@ -286,10 +291,19 @@
             notify("Choose a unique profile name");
             return;
         }
-        profile.name = name;
-        profiles.active = name;
-        save();
-        notify("Profile renamed");
+        try {
+            const renamed = profiles.profiles.map(p => p === profile ? {...p, name} : p);
+            persistProfiles(name, renamed);
+            profileName = name;
+            notify("Profile renamed");
+        } catch {
+            notify("Could not save the profile name");
+        }
+    }
+    async function useProfileName(text: string) {
+        profileName = text.trim();
+        await back();
+        main.querySelector<HTMLButtonElement>("[data-rename]")?.focus();
     }
     async function editQuick(next: Shortcut[], focusIndex: number) {
         profile.quick = next;
@@ -323,19 +337,46 @@
         save();
         notify("Playback settings saved");
     }
-    function choose(name: string) {
+    // Store just the previous selection. Never overwrite either profile with
+    // an earlier snapshot of its settings. Undo lasts until the next switch.
+    let previousProfile = $state<string>();
+    function persistProfiles(name: string, list: typeof profiles.profiles) {
+        if (!list.some(p => p.name === name)) throw Error("Profile unavailable");
+        const json = JSON.stringify({ active: name, profiles: list });
+        localStorage.setItem("profiles.v1", json);
+        if (localStorage.getItem("profiles.v1") !== json) throw Error("Profile was not saved");
+        profiles.profiles = list;
         profiles.active = name;
+    }
+    function storeSelection(name: string, list = profiles.profiles, undo = false) {
+        const previous = profiles.active;
+        persistProfiles(name, list);
+        if (previous !== name) previousProfile = undo ? undefined : previous;
+        if (!list.some(p => p.name === previousProfile)) previousProfile = undefined;
         profileName = name;
+    }
+    async function choose(name: string, list = profiles.profiles, undo = false) {
+        try {
+            storeSelection(name, list, undo);
+        } catch {
+            notify("Could not save the profile selection");
+            return;
+        }
         picker = false;
-        save();
-        focusFirst();
+        updatePlacement();
+        if (page === "Profile name") changeTab(2);
+        if (!page && tab === 2) {
+            await tick();
+            main.querySelectorAll<HTMLButtonElement>(".tile")[
+                profiles.profiles.indexOf(profile)
+            ]?.focus();
+        } else void focusFirst();
     }
     function addProfile() {
         let i = 1;
-        while (profiles.profiles.some((x) => x.name === "Profile " + i)) i++;
+        while (profiles.profiles.some(x => x.name.toLowerCase() === "profile " + i)) i++;
         const name = "Profile " + i;
-        profiles.profiles.push({ ...profile, name });
-        choose(name);
+        void choose(name, [...profiles.profiles, { ...profile, name }]);
     }
     const offered = new Set<string>();
     let detail = $state("");
@@ -386,14 +427,9 @@
     function removeProfile(name: string) {
         if (profiles.profiles.length <= 1) return;
         ask("Delete " + name + "?", () => {
-            profiles.profiles = profiles.profiles.filter(
-                (x) => x.name !== name,
-            );
-            choose(
-                name === profiles.active
-                    ? profiles.profiles[0].name
-                    : profiles.active,
-            );
+            const remaining = profiles.profiles.filter(p => p.name !== name);
+            if (remaining.length)
+                void choose(name === profiles.active ? remaining[0].name : profiles.active, remaining);
         });
     }
     // Keep separate sessions in the mixer. The game and app shortcuts address
@@ -515,42 +551,50 @@
         )
             playbackDevices = data;
     }
-    async function chooseOutput(id: string, level?: number) {
-        const currentDevices = playbackDevices;
-        if (!currentDevices || changingOutput || writing.size) return;
+    const simulated = demoAudio();
+    let lastAudio = $state.raw<{ name: string; undo: AudioUndo }>();
+    type OutputAction = { id: string; level?: number } | { undo: AudioUndo };
+    async function changeOutput(action: OutputAction) {
+        const state = playbackDevices;
+        if (!state || changingOutput || writing.size) {
+            notify("Wait for Windows audio and try again");
+            return;
+        }
         const started = epoch;
+        const token = session.generation;
+        const trigger = page === "Edit profile"
+            ? main.querySelector<HTMLButtonElement>("undo" in action ? "[data-undo-audio]" : "[data-apply-audio]")
+            : null;
         changingOutput = true;
         audioRevision++;
         try {
-            if (session.demo) {
-                currentDevices.defaults = { game: id, media: id };
-                if (currentDevices.master) currentDevices.master.id = id;
-            } else {
-                await desktop.output(
-                    currentDevices.defaults,
-                    id,
-                    session.generation,
-                );
+            if ("undo" in action) {
+                const result: RestoredAudio = session.demo
+                    ? simulated.undo(state, action.undo)
+                    : await desktop.undoAudio(action.undo, token);
+                lastAudio = undefined;
+                if (started !== epoch) return;
+                notify({
+                    complete: "Previous audio settings restored",
+                    keptVolume: "Kept your newer volume setting",
+                    keptOutputs: "Outputs changed. Kept your current audio.",
+                }[result]);
+                return;
             }
-            if (started !== epoch) return;
-            if (level !== undefined) {
-                if (session.demo) {
-                    if (currentDevices.master)
-                        currentDevices.master.percent = level;
-                } else {
-                    try {
-                        await desktop.master(
-                            id,
-                            { percent: level },
-                            session.generation,
-                        );
-                    } catch {
-                        if (started === epoch)
-                            notify(
-                                "Output switched. Check the Windows volume.",
-                            );
-                        return;
-                    }
+            const { id, level } = action;
+            if (level === undefined) {
+                if (session.demo) simulated.select(state, id);
+                else await desktop.output(state.defaults, id, token);
+            } else {
+                const name = profile.name;
+                const applied = session.demo
+                    ? simulated.apply(state, id, level)
+                    : await desktop.applyAudio(state.defaults, id, level, token);
+                if (applied.undo) lastAudio = {name, undo: applied.undo};
+                if (started !== epoch) return;
+                if (!applied.volumeConfirmed) {
+                    notify("Output selected. Check the Windows volume.");
+                    return;
                 }
             }
             if (started === epoch) notify("Game and media output updated");
@@ -558,7 +602,13 @@
             if (started === epoch) notify(error);
         } finally {
             changingOutput = false;
-            if (started === epoch) await readDevices();
+            if (started === epoch) void readDevices();
+            // A disabled control loses focus during a slow Windows request.
+            // Do not steal it back from a different page or a newer selection.
+            await tick();
+            if (trigger && started === epoch && page === "Edit profile" &&
+                document.activeElement === document.body)
+                (trigger.isConnected ? trigger : main.querySelector<HTMLButtonElement>("[data-playback]"))?.focus();
         }
     }
     let mixerRead = -1, mediaRead = -1;
@@ -677,7 +727,7 @@
     function nativeOutside(token: number, escape = false) {
         if (hidden || token !== openingToken || (!escape && !dismissOutside)) return;
         if (popup.open || (page === "Edit profile" && profileName !== profile.name)
-            || (page === "Keyboard" && main.querySelector("output:not(.empty)"))) {
+            || page === "Profile name" || (page === "Keyboard" && main.querySelector("output:not(.empty)"))) {
             if (escape) notify("Finish editing or cancel before closing");
             return;
         }
@@ -692,7 +742,7 @@
             current: profiles.active,
             profiles: profiles.profiles.map(p => p.name),
             busy: !hidden && (picker || restarting || changingOutput || startupBusy ||
-                dialogOpen || !!updates?.busy() || page === "Display details" || page === "Mouse Mode" || page === "Keyboard" || page === "Appearance" ||
+                dialogOpen || !!updates?.busy() || page === "Display details" || page === "Mouse Mode" || page === "Keyboard" || page === "Profile name" || page === "Appearance" ||
                 !!draft || (page === "Edit profile" && profileName !== profile.name)),
         };
     }
@@ -716,13 +766,8 @@
             if (opening !== epoch || panel.route !== panelInfo().route ||
                 panel.current !== profiles.active || blocked() || Date.now() >= expires ||
                 !profiles.profiles.some(p => p.name === name)) return;
-            // Persist before changing the active profile in memory. A failed
-            // storage write must leave the panel and its display rules intact.
-            localStorage.setItem("profiles.v1", JSON.stringify({ ...profiles, active: name }));
-            stored = JSON.parse(localStorage.getItem("profiles.v1") || "null")?.active;
-            if (stored !== name) return;
-            profiles.active = name;
-            profileName = name;
+            storeSelection(name);
+            stored = name;
             await invoke("guide_display", { placement: placementValue() });
             if (!hidden) await invoke("set_side", { right: profile.side === "Right" });
         } catch (error) {
@@ -1220,6 +1265,10 @@
         }
         if (key === "PageUp" || key === "PageDown") {
             changeTab(tab + (key === "PageUp" ? -1 : 1));
+            return;
+        }
+        if (fromPad && key === "Enter" && focused.matches(".profileName")) {
+            go("Profile name");
             return;
         }
         const volume = focused.closest(".volume");
@@ -1770,7 +1819,7 @@
                         <button
                             class="row"
                             aria-pressed={gameOutput && mediaOutput}
-                            onclick={() => chooseOutput(device.id)}
+                            onclick={() => changeOutput({id: device.id})}
                         >
                             <Headphones />{device.name}
                             {#if gameOutput && mediaOutput}<Check />
@@ -1859,10 +1908,15 @@
                             ]}{#if placement === option}<Check />{/if}
                         </button>
                     {/each}
+                {:else if page === "Profile name"}
+                    {#if !hidden}
+                        <KeyboardPanel local destination="Profile name" limit={24}
+                            send={useProfileName} fallback={() => back()} />
+                    {/if}
                 {:else if page === "Edit profile"}
                     <h2>Edit profile</h2>
                     <h3>Name</h3>
-                    <div class="pair">
+                    <div class="pair nameEditor">
                         <input
                             class="profileName"
                             type="text"
@@ -1870,10 +1924,12 @@
                             maxlength="24"
                             bind:value={profileName}
                         />
-                        <button onclick={renameProfile}><Check />Rename</button>
+                        <button class="nameKeyboard" aria-label="Open name keyboard"
+                            title="Open name keyboard" onclick={() => go("Profile name")}><Keyboard /></button>
+                        <button data-rename onclick={renameProfile}><Check />Rename</button>
                     </div>
                     <h3>Playback</h3>
-                    <button class="row" onclick={() => go("Audio output")}>
+                    <button class="row" data-playback onclick={() => go("Audio output")}>
                         <Headphones />Audio output<small>
                             {outputName ?? "Choose"}
                         </small><ChevronRight />
@@ -1890,6 +1946,8 @@
                         <p>{saved.name} · {saved.volume}%</p>
                         <div class="pair">
                             <button
+                                data-apply-audio
+                                disabled={!playbackDevices || changingOutput}
                                 onclick={() =>
                                     ask(
                                         "Use " +
@@ -1898,10 +1956,7 @@
                                             saved.volume +
                                             "%?",
                                         () =>
-                                            chooseOutput(
-                                                saved.id,
-                                                saved.volume,
-                                            ),
+                                            changeOutput({ id: saved.id, level: saved.volume }),
                                     )}
                             >
                                 Apply audio
@@ -1915,6 +1970,23 @@
                                 Forget audio
                             </button>
                         </div>
+                    {/if}
+                    {#if lastAudio}
+                        {@const applied = lastAudio}
+                        <button
+                            class="row"
+                            data-undo-audio
+                            disabled={!playbackDevices || changingOutput}
+                            onclick={() => ask(
+                                "Undo audio from " + applied.name + "?",
+                                () => changeOutput({undo: applied.undo}),
+                                "Restore",
+                                "Cancel",
+                                describeUndo(applied.undo, playbackDevices),
+                            )}
+                        >
+                            <Undo2 />Undo profile audio<small title={applied.name}>{applied.name}</small>
+                        </button>
                     {/if}
                     <h3>Layout</h3>
                     <button class="row" onclick={() => go("Guide display")}>
@@ -2395,6 +2467,12 @@
                                 </button>
                             </div>{/each}
                     </div>
+                    {#if previousProfile}
+                        {@const previous = previousProfile}
+                        <button class="row" onclick={() => choose(previous, profiles.profiles, true)}>
+                            <Undo2 />Undo profile switch<small title={previous}>{previous}</small>
+                        </button>
+                    {/if}
                     <button class="row" onclick={() => go("Edit profile")}>
                         <Settings />Edit profile<small>
                             {profile.name}

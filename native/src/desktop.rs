@@ -459,6 +459,35 @@ pub async fn change_master(
     .await
 }
 #[tauri::command]
+pub async fn apply_profile_audio(
+    window: WebviewWindow,
+    expected: outputs::Defaults,
+    id: String,
+    percent: u8,
+    token: u32,
+) -> Result<outputs::profile::Applied, String> {
+    let owner = handle(&window) as usize;
+    worker(move || {
+        outputs::profile::apply(expected, id, percent, || owns_dispatch(token, owner))
+            .map_err(String::from)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn undo_profile_audio(
+    window: WebviewWindow,
+    undo: outputs::profile::Undo,
+    token: u32,
+) -> Result<outputs::profile::Restored, String> {
+    let owner = handle(&window) as usize;
+    worker(move || {
+        outputs::profile::restore(undo, || owns_dispatch(token, owner)).map_err(String::from)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn select_output(
     expected: outputs::Defaults,
     id: String,

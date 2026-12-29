@@ -172,39 +172,54 @@ pub struct AudioPolicyVtable {
     set_default:
         unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows_core::HRESULT,
 }
+pub mod profile;
+
+impl Defaults {
+    fn both(id: &str) -> Self {
+        Self {
+            game: id.into(),
+            media: id.into(),
+        }
+    }
+}
+
 fn apply_roles(
     expected: &Defaults,
-    id: &str,
+    desired: &Defaults,
     mut observe: impl FnMut() -> Option<Defaults>,
     allowed: impl Fn() -> bool,
-    mut send: impl FnMut(ERole) -> bool,
+    mut send: impl FnMut(ERole, &str) -> bool,
 ) -> std::result::Result<(), &'static str> {
     let mut current = expected.clone();
-    let mut sent = false;
-    for role in [eConsole, eMultimedia] {
-        if (if role == eConsole {
+    for (role, id) in [(eConsole, &desired.game), (eMultimedia, &desired.media)] {
+        let actual = if role == eConsole {
             &current.game
         } else {
             &current.media
-        }) == id
-        {
+        };
+        if actual == id {
             continue;
         }
-        if observe().as_ref() != Some(&current) || !allowed() {
-            return Err(if sent {
+        let observed = observe();
+        // Some drivers move both roles on the first switch. Accept a verified
+        // pair without sending another request or treating it as stale input.
+        if current != *expected && observed.as_ref() == Some(desired) {
+            return Ok(());
+        }
+        if observed.as_ref() != Some(&current) || !allowed() {
+            return Err(if current != *expected {
                 "Output changed partially. Check both defaults."
             } else {
                 "Output changed or session ended."
             });
         }
-        if !send(role) {
+        if !send(role, id) {
             return Err("Windows could not confirm the switch. Check both defaults.");
         }
-        sent = true;
         if role == eConsole {
-            current.game = id.to_owned()
+            current.game.clone_from(id);
         } else {
-            current.media = id.to_owned()
+            current.media.clone_from(id);
         }
     }
     if observe() != Some(current) {
@@ -212,34 +227,63 @@ fn apply_roles(
     }
     Ok(())
 }
+
+const UNAVAILABLE: &str = "Output switching unavailable. Try Windows sound settings.";
+
+fn require_outputs(
+    dev: &IMMDeviceEnumerator,
+    desired: &Defaults,
+) -> std::result::Result<(), &'static str> {
+    let active = outputs(dev).map_err(|_| UNAVAILABLE)?;
+    if [&desired.game, &desired.media]
+        .into_iter()
+        .all(|id| active.iter().any(|device| &device.id == id))
+    {
+        Ok(())
+    } else {
+        Err("Output disconnected. Reconnect it and try again.")
+    }
+}
+
+fn change_roles(
+    dev: &IMMDeviceEnumerator,
+    expected: &Defaults,
+    desired: &Defaults,
+    allowed: impl Fn() -> bool,
+) -> std::result::Result<(), &'static str> {
+    if defaults(dev).as_ref().ok() != Some(expected) || !allowed() {
+        return Err("Output changed or session ended.");
+    }
+    if expected == desired {
+        return Ok(());
+    }
+    require_outputs(dev, desired)?;
+    let clsid = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    let policy: AudioPolicy =
+        unsafe { CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER) }.map_err(|_| UNAVAILABLE)?;
+    apply_roles(
+        expected,
+        desired,
+        || defaults(dev).ok(),
+        allowed,
+        |role, id| {
+            let name = HSTRING::from(id);
+            unsafe {
+                (policy.vtable().set_default)(policy.as_raw(), PCWSTR(name.as_ptr()), role.0)
+                    .is_ok()
+            }
+        },
+    )
+}
+
 pub fn select(
     expected: Defaults,
     id: &str,
     allowed: impl Fn() -> bool,
 ) -> std::result::Result<(), &'static str> {
-    let unavailable = "Output switching unavailable. Try Windows sound settings.";
-    let _apt = Apartment::enter().map_err(|_| unavailable)?;
-    let dev = devices().map_err(|_| unavailable)?;
-    if !outputs(&dev)
-        .map_err(|_| unavailable)?
-        .iter()
-        .any(|o| o.id == id)
-    {
-        return Err("Output disconnected.");
-    }
-    let clsid = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-    let policy: AudioPolicy =
-        unsafe { CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER) }.map_err(|_| unavailable)?;
-    let name = HSTRING::from(id);
-    apply_roles(
-        &expected,
-        id,
-        || defaults(&dev).ok(),
-        allowed,
-        |role| unsafe {
-            (policy.vtable().set_default)(policy.as_raw(), PCWSTR(name.as_ptr()), role.0).is_ok()
-        },
-    )
+    let _apt = Apartment::enter().map_err(|_| UNAVAILABLE)?;
+    let dev = devices().map_err(|_| UNAVAILABLE)?;
+    change_roles(&dev, &expected, &Defaults::both(id), allowed)
 }
 
 #[cfg(test)]
@@ -256,23 +300,52 @@ mod tests {
     fn readback_and_cancellation_protect_output_changes() {
         let state = RefCell::new(initial());
         let get = || Some(state.borrow().clone());
-        let send = |role| {
+        let desired = Defaults::both("tv");
+        let send = |role, id: &str| {
             if role == eConsole {
-                state.borrow_mut().game = "tv".into();
+                state.borrow_mut().game = id.into();
             } else {
                 assert_eq!(role, eMultimedia);
-                state.borrow_mut().media = "tv".into();
+                state.borrow_mut().media = id.into();
             }
             true
         };
-        assert!(apply_roles(&initial(), "tv", get, || false, |_| panic!()).is_err());
-        assert!(apply_roles(&initial(), "tv", get, || true, |_| true).is_err());
-        assert!(apply_roles(&initial(), "tv", get, || state.borrow().game == "a", send).is_err());
+        assert!(apply_roles(&initial(), &desired, get, || false, |_, _| panic!()).is_err());
+        assert!(apply_roles(&initial(), &desired, get, || true, |_, _| true).is_err());
+        assert!(apply_roles(
+            &initial(),
+            &desired,
+            get,
+            || state.borrow().game == "a",
+            send
+        )
+        .is_err());
         assert_eq!(state.borrow().media, "b");
-        assert!(apply_roles(&initial(), "tv", get, || true, |_| panic!()).is_err());
+        assert!(apply_roles(&initial(), &desired, get, || true, |_, _| panic!()).is_err());
         let current = get().unwrap();
-        apply_roles(&current, "tv", get, || true, send).unwrap();
+        apply_roles(&current, &desired, get, || true, send).unwrap();
         assert_eq!(state.borrow().media, "tv");
+        apply_roles(&desired, &initial(), get, || true, send).unwrap();
+        assert_eq!(*state.borrow(), initial());
+    }
+
+    #[test]
+    fn linked_defaults_require_only_one_verified_change() {
+        let current = RefCell::new(initial());
+        let desired = Defaults::both("tv");
+        apply_roles(
+            &initial(),
+            &desired,
+            || Some(current.borrow().clone()),
+            || true,
+            |role, id| {
+                assert_eq!(role, eConsole);
+                *current.borrow_mut() = Defaults::both(id);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(*current.borrow(), desired);
     }
 
     #[test]
