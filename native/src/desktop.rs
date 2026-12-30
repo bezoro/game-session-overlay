@@ -469,6 +469,7 @@ pub async fn apply_profile_audio(
     let owner = handle(&window) as usize;
     worker(move || {
         outputs::profile::apply(expected, id, percent, || owns_dispatch(token, owner))
+            .inspect(|_| sounds::output_changed())
             .map_err(String::from)
     })
     .await
@@ -482,7 +483,9 @@ pub async fn undo_profile_audio(
 ) -> Result<outputs::profile::Restored, String> {
     let owner = handle(&window) as usize;
     worker(move || {
-        outputs::profile::restore(undo, || owns_dispatch(token, owner)).map_err(String::from)
+        outputs::profile::restore(undo, || owns_dispatch(token, owner))
+            .inspect(|_| sounds::output_changed())
+            .map_err(String::from)
     })
     .await
 }
@@ -493,5 +496,10 @@ pub async fn select_output(
     id: String,
     token: u32,
 ) -> Result<(), String> {
-    worker(move || outputs::select(expected, &id, || permitted(token)).map_err(String::from)).await
+    worker(move || {
+        outputs::select(expected, &id, || permitted(token))
+            .inspect(|_| sounds::output_changed())
+            .map_err(String::from)
+    })
+    .await
 }

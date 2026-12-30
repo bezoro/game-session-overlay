@@ -834,6 +834,10 @@ try {
         window.isTauri = true;
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
+                if (cmd === "configure_sounds") {
+                    window.soundConfig = args.settings;
+                    return;
+                }
                 if (cmd === "navigation_sound") {
                     (window.cues ??= []).push(args);
                     return;
@@ -1162,6 +1166,27 @@ try {
     await setReopenedLevel(73);
     assert.deepEqual(await steam.evaluate(()=>window.cues.filter(x=>x.cue==="slider").map(x=>x.count)),[16,5,2]);
     await steam.bringToFront();
+    await steam.getByRole("button", { name: "System", exact: true }).click();
+    await steam.getByRole("button", { name: "Preferences", exact: true }).click();
+    await steam.getByRole("button", { name: /^Navigation sounds/ }).click();
+    await steam.evaluate(() => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+            if (key === "navigation.sounds") throw new DOMException("Storage full", "QuotaExceededError");
+            write.call(this, key, value);
+        };
+        window.restoreWrites = () => Storage.prototype.setItem = write;
+    });
+    const allSounds = steam.getByRole("button", { name: /^All sounds/ });
+    await allSounds.click();
+    await steam.getByText("Could not save sound settings for the next restart").waitFor();
+    assert.equal(await steam.evaluate(() => window.soundConfig.enabled), false);
+    assert.equal(await steam.getByRole("button", { name: /^Preview /, disabled: true }).count(), 4);
+    await steam.evaluate(() => window.restoreWrites());
+    await allSounds.click();
+    assert.equal(await steam.evaluate(() => window.soundConfig.enabled), true);
+    await steam.keyboard.press("Escape");
+    await steam.keyboard.press("Escape");
     // Exercise the same pointer messages a Tauri Channel receives, including
     // a disconnected controller during a drag and late events after reopening.
     await steam.evaluate(() => {

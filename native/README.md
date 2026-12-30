@@ -114,6 +114,14 @@ The test stays inside the overlay and never sends mouse actions or text to Windo
 
 System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.
 
+### Navigation sounds
+
+Under System → Preferences → Navigation sounds, use All sounds or switch Open, Close, Selection and Slider individually. Each row has a preview button. All sounds keeps the individual choices. If Windows cannot save a preference, it still applies to the current session.
+
+The audio worker mixes one short tick per slider point, including steps between consecutive drag positions. Muting a cue cancels its pending starts and remaining notes. Samples already handed to the device may finish. The worker reopens the default output after a confirmed output choice or profile audio operation.
+
+On a Windows desktop with a playback device, run `cargo test --locked --bin game-session-overlay winmm_silent_output_round_trip -- --ignored --nocapture` from this directory. It submits two silent 10 ms buffers, checks that both return and repeats after reopening the output. It does not change Windows volume or verify audible playback.
+
 ### Appearance and motion
 
 Use System → Appearance → Basic to start from Dark or Light. Both palettes include Amber, Ice and Mint. Switch between them while editing to compare colors without losing either draft. They share the name, layout, density, corner radius, opacity and blur. Apply saves the visible palette as a theme and selects it for the active profile. Editing a shared theme updates all profiles using it. Cancel discards the draft. Existing version 1 themes use their panel and base colors to select matching controls.

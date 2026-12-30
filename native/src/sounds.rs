@@ -2,9 +2,9 @@
 //! and releases the output after idle, including when the WebView is suspended.
 use super::*;
 use std::f32::consts::TAU;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Condvar, LazyLock};
 use windows_sys::Win32::{
-    Foundation::CloseHandle,
+    Foundation::{CloseHandle, HANDLE},
     Media::Audio::*,
     System::Threading::{CreateEventW, WaitForSingleObject},
 };
@@ -37,13 +37,90 @@ impl Settings {
             }
     }
 }
-static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
-static AUDIO: OnceLock<Sender<(Cue, u8)>> = OnceLock::new();
+
+const CUES: [Cue; 4] = [Cue::Open, Cue::Close, Cue::Selection, Cue::Slider];
+
+#[derive(Default)]
+struct Batch {
+    starts: [usize; CUES.len()],
+    stop: [bool; CUES.len()],
+}
+
+impl Batch {
+    fn schedule(self, notes: &mut Vec<Note>) {
+        notes.retain(|note| !self.stop[note.cue as usize]);
+        for cue in CUES {
+            schedule(notes, cue, self.starts[cue as usize]);
+        }
+    }
+}
+
+// Only the next block's onset counts cross threads. Neither a slow driver
+// nor a stalled device open can build up an unbounded queue of input events.
+#[derive(Default)]
+struct Feedback {
+    settings: Settings,
+    pending: Batch,
+    reopen: bool,
+}
+
+impl Feedback {
+    fn configure(&mut self, settings: Settings) {
+        for cue in CUES {
+            if !settings.allows(cue) {
+                // Remember the mute even if re-enabled before the next block.
+                self.pending.stop[cue as usize] = true;
+                self.pending.starts[cue as usize] = 0;
+            }
+        }
+        self.settings = settings;
+    }
+
+    fn enqueue(&mut self, cue: Cue, count: u8) -> bool {
+        if count == 0 || !self.settings.allows(cue) {
+            return false;
+        }
+        let starts = &mut self.pending.starts[cue as usize];
+        let n = if cue == Cue::Slider {
+            count.min(100)
+        } else {
+            1
+        };
+        *starts = starts.saturating_add(usize::from(n));
+        true
+    }
+
+    fn idle(&self) -> bool {
+        self.pending.starts == [0; CUES.len()]
+    }
+
+    fn change_device(&mut self) {
+        self.pending = Batch::default();
+        self.reopen = true;
+    }
+
+    fn next_block(&mut self) -> Option<Batch> {
+        // Leave new requests queued for the replacement output.
+        (!self.reopen).then(|| std::mem::take(&mut self.pending))
+    }
+}
+
+static FEEDBACK: LazyLock<Mutex<Feedback>> = LazyLock::new(Default::default);
+static READY: Condvar = Condvar::new();
+static WORKER: OnceLock<()> = OnceLock::new();
 
 #[tauri::command]
 pub fn configure_sounds(settings: Settings) {
-    *SETTINGS.lock().unwrap() = Some(settings)
+    FEEDBACK.lock().unwrap().configure(settings);
 }
+
+/// Drop feedback from the previous route and reopen the default device
+/// lazily, on the worker, when the next sound is requested.
+pub fn output_changed() {
+    FEEDBACK.lock().unwrap().change_device();
+    READY.notify_one();
+}
+
 #[tauri::command]
 pub fn navigation_sound(window: WebviewWindow, token: u32, cue: Cue, count: u8) {
     if desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
@@ -54,22 +131,18 @@ pub fn navigation_sound(window: WebviewWindow, token: u32, cue: Cue, count: u8) 
 }
 
 pub fn play(cue: Cue, count: u8) {
-    if count == 0 || !SETTINGS.lock().unwrap().is_some_and(|s| s.allows(cue)) {
-        return;
+    if FEEDBACK.lock().unwrap().enqueue(cue, count) {
+        WORKER.get_or_init(|| {
+            if std::thread::Builder::new()
+                .name("navigation audio".into())
+                .spawn(run)
+                .is_err()
+            {
+                log("Navigation audio worker unavailable");
+            }
+        });
+        READY.notify_one();
     }
-    let tx = AUDIO.get_or_init(|| {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || run(rx));
-        tx
-    });
-    let _ = tx.send((
-        cue,
-        if cue == Cue::Slider {
-            count.min(100)
-        } else {
-            1
-        },
-    ));
 }
 
 const RATE: usize = 48000;
@@ -82,28 +155,29 @@ struct Note {
     gain: f32,
 }
 
-fn schedule(notes: &mut Vec<Note>, cue: Cue, count: u8) {
+fn schedule(notes: &mut Vec<Note>, cue: Cue, count: usize) {
     let (ms, hz, gain) = match cue {
         Cue::Open => (118, 523., 0.075),
         Cue::Close => (108, 659., 0.065),
         Cue::Selection => (28, 880., 0.042),
         Cue::Slider => (8, 1350., 0.031),
     };
-    for i in 0..count {
-        // Even a one-event sweep keeps every onset inside one render block.
-        let delay = usize::from(i) * (BLOCK / usize::from(count)).min(120);
+    for i in 0..count.min(BLOCK) {
+        // Spread all slider points, including reversals, across this 10 ms
+        // block. Only coincident samples above the sample rate share a voice.
+        let delay = i * (BLOCK / count).clamp(1, 120);
+        let simultaneous = (count - i).div_ceil(BLOCK);
         notes.push(Note {
             cue,
             age: -(delay as i32),
             duration: ms * 48,
             hz,
-            gain,
+            gain: gain * simultaneous as f32,
         });
     }
 }
 
-fn render(notes: &mut Vec<Note>, data: &mut [i16; BLOCK], settings: Settings) {
-    notes.retain(|n| settings.allows(n.cue));
+fn render(notes: &mut Vec<Note>, data: &mut [i16; BLOCK]) {
     let mut mix = [0.0f32; BLOCK];
     for note in notes.iter_mut() {
         for v in &mut mix {
@@ -128,8 +202,11 @@ fn render(notes: &mut Vec<Note>, data: &mut [i16; BLOCK], settings: Settings) {
         }
     }
     notes.retain(|n| n.age < n.duration);
+    // A reconnect can release many starts at once. Keep even that mix
+    // below 16% of full scale without hard clipping quiet cues.
+    const CEILING: f32 = 0.16;
     for (out, x) in data.iter_mut().zip(mix) {
-        *out = (x.tanh() * i16::MAX as f32) as i16;
+        *out = ((x / CEILING).tanh() * CEILING * i16::MAX as f32) as i16;
     }
 }
 
@@ -150,6 +227,16 @@ impl Buffer {
         b.header.dwBufferLength = (BLOCK * 2) as u32;
         b
     }
+    fn submit(&mut self, device: HWAVEOUT) -> bool {
+        unsafe {
+            if self.queued || waveOutPrepareHeader(device, &mut self.header, SIZE) != 0 {
+                return false;
+            }
+            // Even a failed write must unprepare this header before freeing it.
+            self.queued = true;
+            waveOutWrite(device, &mut self.header, SIZE) == 0
+        }
+    }
     fn reclaim(&mut self, device: HWAVEOUT) -> bool {
         if self.queued && unsafe { waveOutUnprepareHeader(device, &mut self.header, SIZE) } == 0 {
             self.queued = false
@@ -158,23 +245,50 @@ impl Buffer {
     }
 }
 
-fn run(rx: Receiver<(Cue, u8)>) {
-    while let Ok(first) = rx.recv() {
-        unsafe {
-            let event = CreateEventW(null_mut(), 0, 0, null_mut());
-            if event.is_null() {
-                continue;
+fn run() {
+    loop {
+        {
+            let mut feedback = READY
+                .wait_while(FEEDBACK.lock().unwrap(), |f| f.idle())
+                .unwrap();
+            feedback.reopen = false;
+        }
+        if let Some(output) = Output::open() {
+            stream(&output);
+        } else {
+            // No output available. Wait for new input instead of busy retrying.
+            let mut feedback = FEEDBACK.lock().unwrap();
+            if !feedback.reopen {
+                feedback.pending = Batch::default();
             }
-            let mut device = null_mut();
-            let format = WAVEFORMATEX {
-                wFormatTag: 1,
-                nChannels: 1,
-                nSamplesPerSec: RATE as u32,
-                nAvgBytesPerSec: 2 * RATE as u32,
-                nBlockAlign: 2,
-                wBitsPerSample: 16,
-                cbSize: 0,
-            };
+        }
+    }
+}
+
+// The worker owns both handles for one output session. The callback event
+// must stay valid until the device no longer owns any prepared buffers.
+struct Output {
+    device: HWAVEOUT,
+    event: HANDLE,
+}
+
+impl Output {
+    fn open() -> Option<Self> {
+        let event = unsafe { CreateEventW(null_mut(), 0, 0, null_mut()) };
+        if event.is_null() {
+            return None;
+        }
+        let mut device = null_mut();
+        let format = WAVEFORMATEX {
+            wFormatTag: 1,
+            nChannels: 1,
+            nSamplesPerSec: RATE as u32,
+            nAvgBytesPerSec: 2 * RATE as u32,
+            nBlockAlign: 2,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        unsafe {
             if waveOutOpen(
                 &mut device,
                 WAVE_MAPPER,
@@ -182,117 +296,84 @@ fn run(rx: Receiver<(Cue, u8)>) {
                 event as usize,
                 0,
                 CALLBACK_EVENT,
-            ) == 0
+            ) != 0
             {
-                stream(&rx, first, device, event);
-                waveOutClose(device);
+                CloseHandle(event);
+                return None;
             }
-            CloseHandle(event);
+        }
+        Some(Self { device, event })
+    }
+
+    fn wait(&self) -> bool {
+        unsafe { WaitForSingleObject(self.event, 250) == 0 }
+    }
+
+    fn reset(&self, buffers: [Box<Buffer>; 2]) {
+        unsafe {
+            waveOutReset(self.device);
+        }
+        for mut b in buffers {
+            // Never free a buffer a failing driver still owns.
+            if !b.reclaim(self.device) {
+                std::mem::forget(b);
+            }
         }
     }
 }
 
-fn stream(
-    rx: &Receiver<(Cue, u8)>,
-    first: (Cue, u8),
-    device: HWAVEOUT,
-    event: *mut std::ffi::c_void,
-) {
+impl Drop for Output {
+    fn drop(&mut self) {
+        unsafe {
+            if waveOutClose(self.device) == 0 {
+                CloseHandle(self.event);
+            } else {
+                log("Navigation audio output did not close");
+            }
+        }
+    }
+}
+
+fn stream(output: &Output) {
+    let device = output.device;
     let mut buffers = [Buffer::new(), Buffer::new()];
     let mut notes = Vec::new();
-    schedule(&mut notes, first.0, first.1);
     let mut next = 0;
     loop {
         let b = &mut buffers[next];
         if !b.reclaim(device) {
-            if unsafe { WaitForSingleObject(event, 250) } != 0 {
+            if !output.wait() {
                 break;
             }
             continue;
         }
-        for (cue, n) in rx.try_iter() {
-            schedule(&mut notes, cue, n)
-        }
+        // Release the shared lock before scheduling, mixing or calling WinMM.
+        let batch = FEEDBACK.lock().unwrap().next_block();
+        let Some(batch) = batch else { break };
+        batch.schedule(&mut notes);
         if notes.is_empty() {
             if buffers.iter_mut().all(|b| b.reclaim(device)) {
-                let Ok((cue, n)) = rx.recv_timeout(Duration::from_millis(650)) else {
+                let (feedback, _) = READY
+                    .wait_timeout_while(FEEDBACK.lock().unwrap(), Duration::from_millis(650), |f| {
+                        !f.reopen && f.idle()
+                    })
+                    .unwrap();
+                if feedback.reopen || feedback.idle() {
                     break;
-                };
-                schedule(&mut notes, cue, n);
-            } else if unsafe { WaitForSingleObject(event, 250) } != 0 {
+                }
+            } else if !output.wait() {
                 break;
             }
             continue;
         }
-        render(
-            &mut notes,
-            &mut b.samples,
-            SETTINGS.lock().unwrap().unwrap_or_default(),
-        );
-        unsafe {
-            if waveOutPrepareHeader(device, &mut b.header, SIZE) != 0 {
-                break;
-            }
-            b.queued = true;
-            if waveOutWrite(device, &mut b.header, SIZE) != 0 {
-                break;
-            }
+        render(&mut notes, &mut b.samples);
+        if !b.submit(device) {
+            break;
         }
         next ^= 1;
     }
-    unsafe {
-        waveOutReset(device);
-    }
-    for mut b in buffers {
-        // Never free a buffer a failing driver still owns.
-        if !b.reclaim(device) {
-            std::mem::forget(b);
-        }
-    }
+    output.reset(buffers);
 }
 
-#[test]
-fn tick_counts_follow_every_point_and_master_preserves_choices() {
-    let mut s = Settings {
-        enabled: true,
-        open: true,
-        close: true,
-        selection: true,
-        slider: false,
-    };
-    assert!(!s.allows(Cue::Slider));
-    assert!(s.allows(Cue::Open));
-    s.enabled = false;
-    for cue in [Cue::Open, Cue::Close, Cue::Selection, Cue::Slider] {
-        assert!(!s.allows(cue))
-    }
-    s.enabled = true;
-    assert!(!s.allows(Cue::Slider));
-    let mut notes = vec![];
-    schedule(&mut notes, Cue::Slider, 5);
-    assert_eq!(notes.len(), 5);
-    schedule(&mut notes, Cue::Slider, 2);
-    assert_eq!(notes.len(), 7);
-}
-
-#[test]
-fn rapid_slider_sweep_finishes_in_two_blocks_without_clipping() {
-    let settings = Settings {
-        enabled: true,
-        slider: true,
-        ..Settings::default()
-    };
-    let mut notes = vec![];
-    schedule(&mut notes, Cue::Slider, 100);
-    assert_eq!(notes.len(), 100);
-    let mut data = [0i16; BLOCK];
-    for _ in 0..2 {
-        render(&mut notes, &mut data, settings);
-        assert!(data.iter().any(|&x| x != 0));
-        assert!(data.iter().all(|&x| x.unsigned_abs() < 32767));
-    }
-    assert!(notes.is_empty());
-    schedule(&mut notes, Cue::Slider, 1);
-    render(&mut notes, &mut data, Settings::default());
-    assert_eq!(data, [0i16; BLOCK]);
-}
+#[cfg(test)]
+mod tests;

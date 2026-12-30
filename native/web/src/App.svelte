@@ -720,8 +720,13 @@
     let sounds = $state(loadSounds());
     function toggleSound(key: Cue | "enabled") {
         sounds[key] = !sounds[key];
-        localStorage.setItem("navigation.sounds", JSON.stringify(sounds));
+        // Even if storage is full, muting must reach the native audio worker.
         if (native) invoke("configure_sounds", { settings: $state.snapshot(sounds) }).catch(notify);
+        try {
+            localStorage.setItem("navigation.sounds", JSON.stringify(sounds));
+        } catch {
+            notify("Could not save sound settings for the next restart");
+        }
     }
     function cue(name: Cue, count = 1) {
         if (!native || !count || hidden || !sounds.enabled || !sounds[name]) return;

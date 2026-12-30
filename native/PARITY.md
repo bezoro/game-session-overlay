@@ -101,7 +101,7 @@ System → Display details offers a manual HDR trial with native readback and a 
 
 ### Navigation sounds
 
-The preview uses a native PCM worker independent of WebView suspension. Browser checks cover individual and global choices across reloads, plus 70 to 75 to 73 and an unchanged boundary. Physical playback and stream latency remain pending.
+The preview uses a native PCM worker independent of WebView suspension. Browser checks cover individual and global choices across reloads, plus 70 to 75 to 73 and an unchanged boundary. The [native checks](src/sounds/tests.rs) verified seven distinct starts for five steps up and two down, mute followed by immediate re-enable, an output change and bounded synthesis after a stalled output. A Windows playback endpoint returned two silent buffers twice across a reopen. The browser also verified that muting reaches the worker even when saving preferences fails. Audible playback and stream latency remain pending.
 
 In System → Preferences → Navigation sounds, provide an All sounds master switch and an independent switch for each cue below. Make every switch and preview accessible by controller. Turning off All sounds silences all overlay cues and previews without changing individual choices, game audio or Windows volume. Restore the chosen combination when re-enabled. Persist both levels across restarts.
 
