@@ -42,14 +42,14 @@
 
 <style>
     p { margin:.35em 0 .7em; opacity:.78; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    output { display:block; background:#0004; padding:.62em; border:1px solid #ffffff35; border-radius:.55em; white-space:pre; overflow:hidden; text-align:right; }
-    output.empty { color:#bbb; text-align:left; }
+    output { display:block; background:var(--composition, #0004); padding:.62em; border:var(--line); border-radius:.55em; white-space:pre; overflow:hidden; text-align:right; }
+    output.empty { color:var(--secondary); text-align:left; }
     .keys { margin:.8em 0; display:grid; gap:.23em; }
     .keys div {display:flex; justify-content:center; gap:.22em;}
-    .keys button { background-color:#ffffff10; height:2.32em; padding:0; flex:1; min-width:0; max-width:2.8em; border-radius:.4em; }
+    .keys button { background-color:var(--key, #ffffff10); height:2.32em; padding:0; flex:1; min-width:0; max-width:2.8em; border-radius:.4em; }
     .keys div:last-child button {max-width:none;}
     .keys .space {flex:2.3;}
-    .keys button:hover {background-color:#ffffff23;}
-    .keys button[aria-pressed=true],.type {color:var(--accent); background-color:#ffc33418;}
+    .keys button:hover {background-color:var(--key-hover, #ffffff23);}
+    .keys button[aria-pressed=true],.type {color:var(--accent); background-color:color-mix(in srgb, var(--accent) 10%, transparent);}
     .type {width:100%; height:2.55em;}
 </style>

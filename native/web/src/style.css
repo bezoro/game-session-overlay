@@ -70,7 +70,9 @@ article:not(.pointer)
     background: none;
 }
 img,
-svg {
+svg,
+.appGlyph,
+.playniteGlyph {
     display: block;
     flex: none;
     height: 1.32em;
@@ -131,9 +133,15 @@ header {
     position: relative;
     z-index: 4;
 }
-header > img {
+.appGlyph {
+    mask: url(/logo.svg) center / contain no-repeat;
+    background-color: var(--accent);
     height: 1.66em;
     width: 1.66em;
+}
+.playniteGlyph {
+    mask: url(/playnite.svg) center / contain no-repeat;
+    background-color: var(--icons);
 }
 .profile {
     margin-right: auto;
@@ -380,7 +388,7 @@ main {
 .launch {
     min-height: 3.64em;
 }
-.launch :is(img, svg) {
+.launch :is(img, svg, .playniteGlyph) {
     height: 1.72em;
     width: 1.72em;
 }
@@ -630,9 +638,21 @@ article[data-hidden="false"] {
         transform: translateY(0.55em);
     }
 }
+article.reduceMotion,
+article.reduceMotion * {
+    animation: none !important;
+    transition: none !important;
+}
+.reduceMotion button:enabled:active {
+    transform: none;
+}
 @media (prefers-reduced-motion: reduce) {
     * {
         animation: none !important;
+        transition: none !important;
+    }
+    button:enabled:active {
+        transform: none;
     }
 }
 @media (forced-colors: active) {
@@ -720,6 +740,7 @@ html.padCursor * {
 .song button:disabled { opacity:.35; }
 .recentTitle b { display:block; overflow-wrap:anywhere; }
 
+.switch > .playniteGlyph { width: 2.4em; height: 2.4em; }
 .switch > img { border-radius:.45em; }
 
 .cue {display:grid; grid-template-columns:minmax(0,1fr) 3.2em; gap:.45em; align-items:center; border-top:var(--line)}
@@ -737,7 +758,7 @@ article.themed {
 .themed :is(button,.card,.box,.hero,.banner,.strip button,.menu,dialog,aside){border-radius:var(--round)}
 .themed :is(button,.row){padding-block:calc(.55em * var(--spacing))}
 .themed .row{min-height:calc(3em * var(--spacing))}
-.themed :is(small,.crumb,.caption){color:var(--secondary)}
+.themed :is(small,.crumb,.caption,h3){color:var(--secondary)}
 .themed button:disabled,.themed .muted output{color:var(--disabled)}
 .themed button:hover:enabled{background-color:var(--hover)}
 article.themed:not(.pointer) :is(button:focus,.volume:focus-within,.card:focus-within){
@@ -751,8 +772,50 @@ article.themed:not(.pointer) :is(button:focus,.volume:focus-within,.card:focus-w
 .themed [aria-pressed=true] small{color:var(--success)}
 .themed aside{background:var(--notification);color:var(--text)}
 .themed .active:after{background:var(--indicator)}
-.themed dialog{background:var(--panel);border-color:var(--border)}
+.themed :is(dialog, .menu) {
+    background: var(--panel);
+    border-color: var(--border);
+}
+.themed .card { border-color: var(--divider); }
+.themed main { scrollbar-color: var(--border) transparent; }
+.themed .menu button svg,
+.themed .crumb button:first-child svg,
+.themed .schemes button[aria-pressed="true"] svg { color: var(--accent); }
+
+/* Art and photo viewers keep their own dark surfaces in a light theme. */
+article.light {
+    color-scheme: light;
+    --key: #42342510;
+    --key-hover: #42342520;
+    --composition: #ffffff70;
+}
+.light :is(.art, .remove, .sourceMark, .viewer) {
+    color-scheme: dark;
+    color: #fffaf5;
+    --text: #fffaf5;
+    --icons: #fffaf5;
+    --secondary: #e4dee0;
+    --focus: #ffc038;
+    --warning: #ffc038;
+    --accent: #ffc038;
+    --error: #ff978f;
+    --selection: #ffbb291a;
+    --hover: #ffffff20;
+}
+.light .remove:hover:enabled { background-color: #302a29; }
+.light .hero span > svg, .light .tile svg:last-child:not(:first-child) {
+    color: var(--accent);
+}
+.light .hero .store { color: white; }
+.light :is(.profileName, .card:not(:has(.thumb))) { background: var(--key); }
+.light input[type=range]:is(:hover, :active)::-webkit-slider-thumb {
+    background: var(--volume-fill);
+    box-shadow: 0 0 0 0.24em color-mix(in srgb, var(--volume-fill) 22%, transparent);
+}
+.light .menu, .light aside { box-shadow: 0 0.4em 1.5em #211e1b35; }
 @media(forced-colors:active){
     article.themed {background:Canvas;color:CanvasText;backdrop-filter:none}
+    article :is(.appGlyph, .playniteGlyph) { forced-color-adjust: none; background-color: ButtonText; }
+    article .art { background: Canvas !important; color: CanvasText; }
     article:not(.pointer) button:focus{outline:3px solid Highlight}
 }

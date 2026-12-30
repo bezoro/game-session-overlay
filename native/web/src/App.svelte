@@ -9,7 +9,7 @@
     import DisplayDetails from "./DisplayDetails.svelte";
     import Appearance from "./Appearance.svelte";
     import Updates from "./Updates.svelte";
-    import { library, defaults as themeDefaults, css as themeCss, type Theme } from "./themes";
+    import { library, defaults as themeDefaults, css as themeCss, lightSurfaces, type Theme } from "./themes";
     import Gallery from "./Gallery.svelte";
     import PlayniteLocation, { readLocation, type Installation } from "./PlayniteLocation.svelte";
     import { invoke } from "@tauri-apps/api/core";
@@ -103,23 +103,44 @@
     let recovery = $state(false);
     const assigned = $derived(themes.find(t=>t.name===profile.theme));
     const appearance = $derived(recovery ? themeDefaults("#ffc038") : draft ?? assigned ?? themeDefaults(profile.accent));
-    function applyTheme(theme:Theme, replacing?:string){
-        const next=themes.filter(t=>t.name!==replacing);
-        next.push(theme);
-        localStorage.setItem("themes.v1",JSON.stringify(next));
-        themes=next;
-        if(replacing) for(const p of profiles.profiles) if(p.theme===replacing) p.theme=theme.name;
-        profile.theme=theme.name;
-        save();
+    function saveThemes(next: Theme[], bindings: typeof profiles.profiles) {
+        // The library and its profile references live in separate v1 keys.
+        // Restore the exact previous library if updating those references fails.
+        try {
+            const before = localStorage.getItem("themes.v1");
+            localStorage.setItem("themes.v1", JSON.stringify(next));
+            try {
+                persistProfiles(profiles.active, bindings);
+            } catch (error) {
+                if (before === null) localStorage.removeItem("themes.v1");
+                else localStorage.setItem("themes.v1", before);
+                throw error;
+            }
+        } catch {
+            notify("Could not save theme changes");
+            return false;
+        }
+        themes = next;
         void back();
+        return true;
     }
-    function removeTheme(name:string){
-        themes=themes.filter(t=>t.name!==name);
-        localStorage.setItem("themes.v1",JSON.stringify(themes));
-        for(const p of profiles.profiles) if(p.theme===name) delete p.theme;
-        save();
-        void back();
-        notify("Theme deleted. Affected profiles use their original colors.");
+    function applyTheme(theme: Theme, replacing?: string) {
+        const next = themes.filter(t => t.name !== replacing);
+        next.push(theme);
+        const bindings = profiles.profiles.map(p =>
+            p === profile || (replacing && p.theme === replacing)
+                ? { ...p, theme: theme.name }
+                : p,
+        );
+        saveThemes(next, bindings);
+    }
+    function removeTheme(name: string) {
+        const next = themes.filter(t => t.name !== name);
+        const bindings = profiles.profiles.map(p =>
+            p.theme === name ? { ...p, theme: undefined } : p,
+        );
+        if (saveThemes(next, bindings))
+            notify("Theme deleted. Affected profiles use their original colors.");
     }
     function recover(){
         if(recovery)return;
@@ -132,7 +153,11 @@
             delete profile.theme;
             profile.scale=100;
             profile.accent="#ffc038";
-            save();
+            try {
+                save();
+            } catch {
+                notify("Defaults restored for this session only");
+            }
         });
     }
     let selected = $state(""),
@@ -714,6 +739,15 @@
         else playnite = selected;
         void back(trail.length - 1, true);
         notify(selected ? "Playnite location saved" : "Automatic detection enabled");
+    }
+    let reduceMotion = $state(localStorage.getItem("reduceMotion") === "true");
+    function toggleMotion() {
+        try {
+            localStorage.setItem("reduceMotion", String(!reduceMotion));
+            reduceMotion = !reduceMotion;
+        } catch {
+            notify("Could not save motion preference");
+        }
     }
     let dismissOutside = $state(localStorage.getItem("dismissOutside") !== "false");
     async function toggleDismiss() {
@@ -1605,10 +1639,12 @@
     data-hidden={hidden}
     style={themeCss(appearance)}
     class:themed={!recovery && !!(assigned || draft)}
+    class:light={lightSurfaces(appearance.colors)}
+    class:reduceMotion
     style:--scale={recovery ? 1 : profile.scale / 100}
 >
     <header>
-        <img src="/logo.svg" alt="Game Session Overlay" />{@render shield(
+        <span class="appGlyph" role="img" aria-label="Game Session Overlay"></span>{@render shield(
             session.elevated,
         )}
         <button
@@ -2209,6 +2245,9 @@
                         }}
                     >
                         Panel side<small>{profile.side}</small>
+                    </button>
+                    <button class="row" aria-pressed={reduceMotion} onclick={toggleMotion}>
+                        Reduce motion<small>{reduceMotion ? "Always" : "Follow Windows"}</small>
                     </button>
                     <button class="row" aria-pressed={dismissOutside} onclick={toggleDismiss}>
                         Dismiss on outside click<small>{dismissOutside ? "On" : "Off"}</small>

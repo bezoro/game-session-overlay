@@ -10,10 +10,15 @@
         Plus,
         Trash2,
         Copy,
+        Sun,
+        Moon,
     } from "@lucide/svelte";
     import KeyboardPanel from "./KeyboardPanel.svelte";
     import {
         channels,
+        accents,
+        colorPreset,
+        lightSurfaces,
         contrast,
         copy,
         defaults,
@@ -58,6 +63,22 @@
         if (!editing && bank.some(t => t.name === value.name)) value.name = unique(value.name);
         return value;
     }));
+    const light = $derived(lightSurfaces(draft.colors));
+    let alternate: Theme["colors"] | undefined;
+    function setScheme(toLight: boolean) {
+        if (light === toLight) return;
+        const colors = alternate && lightSurfaces(alternate) === toLight
+            ? alternate
+            : colorPreset(toLight, draft.colors.accent);
+        alternate = { ...draft.colors };
+        draft.colors = colors;
+    }
+    function resetColor(name: Color) {
+        const preset = !light && !lightSurfaces(original.colors)
+            ? defaults(original.colors.accent).colors
+            : colorPreset(light, original.colors.accent);
+        paint(name, preset[name], draft);
+    }
     const tabs = ["Basic", "Palette", "Layout", "Library"] as const;
     let tab = $state<(typeof tabs)[number]>("Basic");
     let key = $state<Color>(),
@@ -239,6 +260,7 @@
         return name.slice(0, 32) + " " + i;
     }
     function choose(t: Theme, duplicate = false) {
+        alternate = undefined;
         draft = copy(t);
         editing = duplicate ? undefined : t.name;
         if (duplicate) draft.name = unique(t.name);
@@ -484,8 +506,16 @@
         >
             Name<small>{draft.name}</small>
         </button>
-        <div class="pair">
-            {#each ["#ffc038", "#82cffc", "#75e5b6"] as color, i}
+        <div class="pair schemes" role="group" aria-label="Color scheme">
+            <button aria-pressed={!light} onclick={() => setScheme(false)}>
+                <Moon />Dark
+            </button>
+            <button aria-pressed={light} onclick={() => setScheme(true)}>
+                <Sun />Light
+            </button>
+        </div>
+        <div class="pair accents">
+            {#each accents(light) as color, i}
                 <button onclick={() => paint("accent", color, draft)}>
                     <i style:background={color}></i>{["Amber", "Ice", "Mint"][i]}
                 </button>
@@ -539,12 +569,7 @@
                 <button
                     class="reset"
                     aria-label={"Reset " + name}
-                    onclick={() =>
-                        paint(
-                            name,
-                            defaults(original.colors.accent).colors[name],
-                            draft,
-                        )}
+                    onclick={() => resetColor(name)}
                 >
                     <RotateCcw />
                 </button>
@@ -575,7 +600,7 @@
     {:else}
         <button
             class="row"
-            onclick={() => choose(defaults(original.colors.accent), true)}
+            onclick={() => choose(defaults(lightSurfaces(original.colors) ? colorPreset(false, original.colors.accent).accent : original.colors.accent), true)}
         >
             <Plus />New theme
         </button>
@@ -623,7 +648,10 @@
     </div>
     <button
         class="row"
-        onclick={() => (draft = { ...defaults("#ffc038"), name: draft.name })}
+        onclick={() => {
+            alternate = undefined;
+            draft = { ...defaults("#ffc038"), name: draft.name };
+        }}
     >
         <RotateCcw />Restore defaults
     </button>
@@ -636,20 +664,42 @@
     }
     .tabs {
         font-size: 0.87em;
-        margin: 0.6em 0;
+        margin: 0.35em 0;
     }
     .tabs button {
         padding: 0.65em 0.15em;
     }
+    .schemes {
+        min-height: 2.55em;
+        padding: 0.15em;
+        background: color-mix(in srgb, var(--text) 6%, transparent);
+        border-radius: calc(var(--round) + 0.15em);
+    }
+    .schemes button {
+        padding: 0.3em;
+    }
+    .pair.accents,
+    .pair.measure {
+        min-height: 2.65em;
+    }
+    .accents button {
+        padding-inline: 0;
+        gap: 0.42em;
+    }
+    .schemes button[aria-pressed="true"] {
+        background: var(--panel);
+        color: var(--accent);
+        box-shadow: 0 0.1em 0.35em #0002;
+    }
     .tabs button[aria-pressed="true"],
     .actions button:last-child {
         color: var(--accent);
-        background: #fff1;
+        background: color-mix(in srgb, var(--accent) 10%, transparent);
     }
     i {
         width: 1.2em;
         height: 1.2em;
-        border: 1px solid #fff7;
+        border: 1px solid var(--border);
         border-radius: 50%;
         flex: none;
     }
@@ -702,7 +752,7 @@
         font-size: 1.08em;
     }
     .actions {
-        margin: 0.7em 0;
+        margin: 0.45em 0;
     }
     .file, .fileInfo {
         min-width: 0;

@@ -114,6 +114,12 @@ The test stays inside the overlay and never sends mouse actions or text to Windo
 
 System → Controller shortcuts stores the activation button and face button layout across profiles. With --guide, choose Guide, View + Menu on one controller, or Off. Release all shortcut buttons within the selected maximum hold time (two seconds by default). Stick deadzone adjusts directional navigation. Games can also receive View + Menu. Ctrl+Alt+F10 remains available when controller activation is off. Swapping A/B or X/Y affects only the overlay's controller input and prompts.
 
+### Appearance and motion
+
+Use System → Appearance → Basic to start from Dark or Light. Both palettes include Amber, Ice and Mint. Switch between them while editing to compare colors without losing either draft. They share the name, layout, density, corner radius, opacity and blur. Apply saves the visible palette as a theme and selects it for the active profile. Editing a shared theme updates all profiles using it. Cancel discards the draft. Existing version 1 themes use their panel and base colors to select matching controls.
+
+In System → Preferences, set Reduce motion to Always to disable the opening fade, route animations and button press movement across profiles. Follow Windows respects the Windows animation preference.
+
 ### Exchange themes
 
 Open System → Appearance → Library. Export theme saves the current draft in Documents → Game Session Overlay Themes. Import theme shows the name, color samples and filename for up to 128 recent JSON files of at most 16 KiB each. Invalid themes cannot be selected. Preview a theme and choose Apply to save it. A duplicate name receives a numeric suffix. Back cancels a pending read. Press F9 or hold X + Y to recover readable defaults.

@@ -19,6 +19,47 @@ export const palette = {
     warning: "#ffc038",
     error: "#ff8b80",
 };
+const daylight: typeof palette = {
+    accent: "#945000",
+    panel: "#fffaf3",
+    base: "#f0eee9",
+    text: "#211e1b",
+    secondary: "#534e48",
+    icons: "#322e29",
+    divider: "#49392635",
+    border: "#46341e59",
+    selection: "#a754001a",
+    focus: "#945000",
+    hover: "#5a381514",
+    disabled: "#716b64",
+    track: "#66574647",
+    fill: "#945000",
+    indicator: "#945000",
+    notification: "#fffdf8",
+    success: "#0d654c",
+    warning: "#864000",
+    error: "#ac252c",
+};
+const darkAccents = [palette.accent, "#82cffc", "#75e5b6"];
+const lightAccents = [daylight.accent, "#0c5a98", "#116851"];
+export function accents(light: boolean) {
+    return light ? lightAccents : darkAccents;
+}
+export function colorPreset(light: boolean, previousAccent: string) {
+    const previous = previousAccent.toLowerCase();
+    const index = Math.max(
+        darkAccents.indexOf(previous),
+        lightAccents.indexOf(previous),
+    );
+    const accent = accents(light)[Math.max(0, index)];
+    return {
+        ...(light ? daylight : palette),
+        accent,
+        focus: accent,
+        fill: accent,
+        indicator: accent,
+    };
+}
 export type Color = keyof typeof palette;
 export const channels = Object.keys(palette) as Color[];
 export const sections = ["Tools", "Audio", "Shortcuts", "Media"] as const;
@@ -135,19 +176,28 @@ export function rgb({ h, s, v, a }: ReturnType<typeof hsv>) {
         (a < 100 ? byte(a / 100) : "")
     );
 }
+function luminance(hex: string) {
+    return [1, 3, 5].reduce((sum, i, n) => {
+        const x = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return (
+            sum +
+            [0.2126, 0.7152, 0.0722][n] *
+                (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+        );
+    }, 0);
+}
+
+// Derive the scheme from the surfaces, including for previously saved or
+// imported palettes. No extra mode bit can drift out of sync with the colors.
+export function lightSurfaces(colors: Theme["colors"]) {
+    return (luminance(colors.panel) + luminance(colors.base)) / 2 > 0.18;
+}
+
 export function contrast(t: Theme) {
-    const light = (hex: string) =>
-        [1, 3, 5].reduce((sum, i, n) => {
-            const x = parseInt(hex.slice(i, i + 2), 16) / 255;
-            return (
-                sum +
-                [0.2126, 0.7152, 0.0722][n] *
-                    (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
-            );
-        }, 0.05);
     return Math.min(
         ...[t.colors.panel, t.colors.base].map((bg) => {
-            const ratio = light(t.colors.text) / light(bg);
+            const ratio =
+                (luminance(t.colors.text) + 0.05) / (luminance(bg) + 0.05);
             return Math.max(ratio, 1 / ratio);
         }),
     );

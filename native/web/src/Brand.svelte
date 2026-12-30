@@ -25,5 +25,5 @@
     >
         <path d={logo.path} />
     </svg>
-{:else if name.includes("playnite")}<img src="/playnite.svg" alt="" />
+{:else if name.includes("playnite")}<span class="playniteGlyph" aria-hidden="true"></span>
 {:else}<AppWindow />{/if}

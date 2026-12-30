@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 import { verifyUpdates } from "./updates.test.mjs";
 import { verifyGallery } from "./gallery.test.mjs";
 import { verifyPlaynite } from "./playnite.test.mjs";
+import { verifyAppearance } from "./appearance.test.mjs";
 import { verifyProfiles } from "./profiles.test.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -1416,6 +1417,7 @@ try {
     await verifyGallery(browser, server.resolvedUrls.local[0]);
     await verifyPlaynite(browser, server.resolvedUrls.local[0]);
     await verifyProfiles(browser, server.resolvedUrls.local[0]);
+    await verifyAppearance(browser, server.resolvedUrls.local[0]);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
     );
