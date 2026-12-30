@@ -40,6 +40,10 @@ try {
     $testOptions = @('test','--locked','--workspace')
     if ($Release) { $testOptions += '--release' }
     cargo @testOptions
+    if ($OfflineCheck) {
+        # Only these opt-in tests use disposable files and a hidden WebView.
+        cargo @testOptions --bin game-session-overlay -- --ignored --nocapture --test-threads=1 hidden_gallery_webview full_resolution_gallery_fixture
+    }
     ./build-dev.ps1 -WorkflowIdentity:$WorkflowIdentity -Release:$Release
     ./inspect-build.ps1 -ReportDirectory $reports -Screenshots:$Screenshots -WorkflowIdentity:$WorkflowIdentity -OfflineCheck:$OfflineCheck -Release:$Release
 } finally {

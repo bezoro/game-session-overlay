@@ -118,6 +118,8 @@ System → Controller shortcuts stores the activation button and face button lay
 
 Open System → Appearance → Library. Export theme saves the current draft in Documents → Game Session Overlay Themes. Import theme shows the name, color samples and filename for up to 128 recent JSON files of at most 16 KiB each. Invalid themes cannot be selected. Preview a theme and choose Apply to save it. A duplicate name receives a numeric suffix. Back cancels a pending read. Press F9 or hold X + Y to recover readable defaults.
 
+The [hidden WebView2 check](src/webview_check.rs) runs with the [gallery check](#screenshots) and during isolated Windows verification. It writes a draft to a temporary Documents folder through the native theme commands, reimports it, applies it to the active profile and cancels a duplicate. It checks stale export refusal and a broken file. Only the test host simulates ownership of the keyboard. It does not use personal theme files or take focus from another window.
+
 ### Windows integration
 
 Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location.

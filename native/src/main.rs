@@ -22,6 +22,8 @@ mod sounds;
 mod steam;
 mod themes;
 mod updates;
+#[cfg(test)]
+mod webview_check;
 use diagnostics::log;
 use game_session_overlay::targets::{observe, Identity};
 use std::{

@@ -7,12 +7,18 @@ use std::{
 };
 
 const LIMIT: u64 = 16 * 1024;
-fn folder(w: &WebviewWindow) -> Result<PathBuf, String> {
-    Ok(w.app_handle()
+#[cfg(not(test))]
+fn documents(w: &WebviewWindow) -> Result<PathBuf, String> {
+    w.app_handle()
         .path()
         .document_dir()
-        .map_err(|e| e.to_string())?
-        .join("Game Session Overlay Themes"))
+        .map_err(|e| e.to_string())
+}
+#[cfg(test)]
+use crate::webview_check::documents;
+
+fn folder(w: &WebviewWindow) -> Result<PathBuf, String> {
+    Ok(documents(w)?.join("Game Session Overlay Themes"))
 }
 
 #[tauri::command]
@@ -22,12 +28,16 @@ pub async fn export_theme(
     data: String,
 ) -> Result<String, String> {
     let path = folder(&window)?;
-    let h = handle(&window) as usize;
+    #[cfg(not(test))]
+    let focused = {
+        let owner = handle(&window) as usize;
+        move || focus::accepts_input(owner as _)
+    };
+    #[cfg(test)]
+    let focused = move || crate::webview_check::simulated_focus(&window);
     tauri::async_runtime::spawn_blocking(move || {
-        let current = || {
-            desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
-                && focus::accepts_input(h as _)
-        };
+        let current =
+            || desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token && focused();
         if flag("--demo") {
             return Err("Export unavailable.".into());
         }

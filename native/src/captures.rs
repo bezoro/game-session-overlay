@@ -10,9 +10,7 @@ use windows_sys::Win32::Foundation::RECT;
 static RESULT: Mutex<Option<&'static str>> = Mutex::new(None);
 
 #[cfg(test)]
-mod viewer_check;
-#[cfg(test)]
-use viewer_check::folder;
+use crate::webview_check::pictures as folder;
 
 #[cfg(not(test))]
 fn folder(window: &WebviewWindow) -> Result<PathBuf, String> {
@@ -379,7 +377,7 @@ mod tests {
     fn full_resolution_gallery_fixture() {
         use std::{io::Cursor, time::Instant};
         let mut png = Vec::new();
-        viewer_check::write_chart(&mut png);
+        crate::webview_check::write_chart(&mut png);
         let start = Instant::now();
         let half = thumbnail(Cursor::new(&png), 1920).unwrap();
         let sampled = start.elapsed();
