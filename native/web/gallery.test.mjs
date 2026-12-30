@@ -12,6 +12,20 @@ export async function verifyGallery(browser, url) {
         window.requests = [];
         window.listings = [];
         window.waiting = [];
+        // Encode once before navigation. A pending canvas.toBlob callback
+        // would measure Chrome's idle encoder instead of a gallery read.
+        function sample(width, height) {
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#6943b0";
+            ctx.fillRect(0, 0, width, height);
+            const binary = atob(canvas.toDataURL("image/png").split(",")[1]);
+            return Uint8Array.from(binary, byte => byte.charCodeAt(0)).buffer;
+        }
+        const thumbnail = sample(320, 180);
+        const full = sample(3840, 2160);
         window.__TAURI_INTERNALS__ = {
             transformCallback: () => 1,
             async invoke(cmd, args) {
@@ -34,14 +48,7 @@ export async function verifyGallery(browser, url) {
                     if (args.token !== 19) throw Error("Stale token");
                     if (!window.free) await new Promise(resolve => window.waiting.push(resolve));
                     if (key === "full26") return new ArrayBuffer(8);
-                    const canvas = document.createElement("canvas");
-                    canvas.width = small ? 320 : 3840;
-                    canvas.height = small ? 180 : 2160;
-                    const ctx = canvas.getContext("2d");
-                    ctx.fillStyle = "#6943b0";
-                    ctx.fillRect(0, 0, 3840, 2160);
-                    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-                    return blob.arrayBuffer();
+                    return (small ? thumbnail : full).slice(0);
                 }
             }
         };
@@ -84,6 +91,11 @@ export async function verifyGallery(browser, url) {
         await page.keyboard.press("PageUp");
         await label(26);
         await image.waitFor();
+        assert.deepEqual(await image.evaluate(canvas => {
+            const pixel = document.createElement("canvas").getContext("2d");
+            pixel.drawImage(canvas, -2222, -999);
+            return [...pixel.getImageData(0, 0, 1, 1).data];
+        }), [105, 67, 176, 255]);
         await page.keyboard.press("Escape");
         await page.waitForFunction(() => window.expanded === false);
         // A detached page must release its backing surfaces even if something
