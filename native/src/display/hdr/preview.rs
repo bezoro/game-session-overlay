@@ -1,4 +1,4 @@
-use super::{header, snapshot, Screen, State};
+use super::{connected, header, read_screens, Screen, State};
 use std::{
     sync::{atomic::Ordering, Mutex},
     time::{Duration, Instant},
@@ -23,7 +23,7 @@ const CHECK: &str = "Could not confirm HDR recovery. Check Windows display setti
 // No monitor handle or target ID from the WebView is used for the write.
 // Resolve the exact monitor interface and display path on every access.
 fn resolve(route: &str) -> Option<Screen> {
-    let mut current = snapshot(0)
+    let mut current = read_screens(0, connected())
         .into_iter()
         .filter(|s| s.route.as_deref() == Some(route));
     let screen = current.next()?;
@@ -229,6 +229,7 @@ mod tests {
         Screen {
             id: "tv".into(),
             name: "TV".into(),
+            resolution: None,
             host: false,
             hz: Some(120.),
             hdr: if on { State::On } else { State::Off },

@@ -117,7 +117,7 @@ async fn display_details(window: WebviewWindow) -> Result<Vec<display::hdr::Scre
 
 #[tauri::command]
 async fn displays() -> Result<Vec<display::Display>, String> {
-    tauri::async_runtime::spawn_blocking(display::connected)
+    tauri::async_runtime::spawn_blocking(display::for_settings)
         .await
         .map_err(|e| e.to_string())
 }

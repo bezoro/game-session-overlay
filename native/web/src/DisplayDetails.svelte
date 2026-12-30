@@ -6,6 +6,7 @@
         id: string;
         host: boolean;
         name: string;
+        resolution: string | null;
         hz: number | null;
         hdr: "On" | "Off" | "Unsupported" | "Unknown";
         route: string | null;
@@ -41,12 +42,12 @@
     const current = $derived(
         screens.find((s) => (selected ? s.id === selected : s.host)),
     );
-    const mode = $derived(current?.name.split(" · ") ?? []);
     let example = $state<Screen[]>([
         {
             id: "tv",
             host: true,
-            name: "Living room TV · 3840×2160",
+            name: "Living room TV",
+            resolution: "3840×2160",
             hz: 120,
             hdr: "On",
             route: "tv",
@@ -55,7 +56,8 @@
         {
             id: "desk",
             host: false,
-            name: "Desktop · 2560×1440",
+            name: "Desktop",
+            resolution: "2560×1440",
             hz: 59.94,
             hdr: "Unsupported",
             route: null,
@@ -88,7 +90,7 @@
     function propose(screen: Screen) {
         const enable = screen.hdr === "Off";
         ask(
-            (enable ? "Turn HDR on" : "Turn HDR off") + " for " + mode[0] + "?",
+            (enable ? "Turn HDR on" : "Turn HDR off") + " for " + screen.name + "?",
             () => {
                 if (
                     !alive ||
@@ -193,7 +195,7 @@
 <section bind:this={root}>
     {#if testing}
         <div class="box">
-            <strong>{testing.name.split(" · ")[0]}</strong>
+            <strong>{testing.name}</strong>
             {#if finishing}
                 <p role="status">Checking Windows HDR…</p>
             {:else if seconds}
@@ -219,7 +221,7 @@
                     notice = "";
                 }}
             >
-                <Monitor />{screen.name.split(" · ")[0]}
+                <Monitor />{screen.name}
                 {#if screen.host}<small>Overlay</small>{/if}
                 {#if screen === current}<Check />{/if}
             </button>
@@ -227,7 +229,7 @@
         {#if current}
             {@const screen = current}
             <div class="box">
-                <div class="row">Resolution<small>{mode.at(-1)}</small></div>
+                <div class="row">Resolution<small>{screen.resolution ?? "Unknown"}</small></div>
                 <div class="row">
                     Refresh rate<small>
                         {current.hz

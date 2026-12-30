@@ -3,6 +3,7 @@ import { verifyUpdates } from "./updates.test.mjs";
 import { verifyGallery } from "./gallery.test.mjs";
 import { verifyPlaynite } from "./playnite.test.mjs";
 import { verifyAppearance } from "./appearance.test.mjs";
+import { verifyDisplays } from "./displays.test.mjs";
 import { verifyProfiles } from "./profiles.test.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
@@ -1269,7 +1270,7 @@ try {
         };
         api.invoke = async (cmd, args) => {
             if (cmd === "display_details") return [{
-                id: "tv", route: "tv-path", host: true, name: "TV · 3840×2160",
+                id: "tv", route: "tv-path", host: true, name: "TV", resolution: "3840×2160",
                 hz: 120, hdr: "Off", writable: true,
             }];
             if (cmd === "preview_hdr") {
@@ -1443,6 +1444,7 @@ try {
     await verifyPlaynite(browser, server.resolvedUrls.local[0]);
     await verifyProfiles(browser, server.resolvedUrls.local[0]);
     await verifyAppearance(browser, server.resolvedUrls.local[0]);
+    await verifyDisplays(browser, server.resolvedUrls.local[0]);
     console.log(
         "Three tabs, five sizes, audio, navigation and confirmation checks passed.",
     );

@@ -41,6 +41,7 @@ fn state(flags: u32, mode: i32) -> State {
 pub struct Screen {
     id: String,
     name: String,
+    resolution: Option<String>,
     host: bool,
     hz: Option<f64>,
     hdr: State,
@@ -122,6 +123,10 @@ fn route_for(
 }
 
 pub fn snapshot(host: usize) -> Vec<Screen> {
+    read_screens(host, for_settings())
+}
+
+fn read_screens(host: usize, displays: Vec<Display>) -> Vec<Screen> {
     let paths = paths();
     let targets: Vec<_> = paths
         .iter()
@@ -139,12 +144,13 @@ pub fn snapshot(host: usize) -> Vec<Screen> {
             Some((text(&name.monitorDevicePath), p))
         })
         .collect();
-    connected()
+    displays
         .into_iter()
         .map(|display| {
             let mut screen = Screen {
                 id: display.id,
                 name: display.name,
+                resolution: display.resolution,
                 host: display.handle == host,
                 hz: None,
                 hdr: State::Unknown,

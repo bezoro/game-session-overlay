@@ -208,12 +208,18 @@ fn move_borderless_to_tv_and_center_regular_windows() {
     assert_eq!(placement(small, from, tv, work), (1420, 800, 1000, 500));
 }
 
+mod labels;
+pub use labels::for_settings;
+
 #[derive(serde::Serialize)]
 pub struct Display {
     id: String,
     name: String,
+    resolution: Option<String>,
     #[serde(skip)]
     handle: usize,
+    #[serde(skip)]
+    source: [u16; 32],
 }
 
 fn text(value: &[u16]) -> String {
@@ -245,17 +251,12 @@ pub fn connected() -> Vec<Display> {
             return 1;
         }
         let displays = &mut *(context as *mut Vec<Display>);
-        let r = info.monitorInfo.rcMonitor;
-        let name = format!(
-            "{} · {}×{}",
-            text(&device.DeviceString),
-            r.right - r.left,
-            r.bottom - r.top
-        );
         displays.push(Display {
             id,
-            name,
+            name: text(&device.DeviceString),
+            resolution: None,
             handle: monitor as usize,
+            source: info.szDevice,
         });
         1
     }
@@ -329,6 +330,8 @@ fn priorities_skip_disconnected_tv_and_can_prefer_a_launcher_over_a_game() {
         id: "tv".into(),
         name: String::new(),
         handle: 3,
+        resolution: None,
+        source: [0; 32],
     };
     let order = ["tv", "playnite", "game", "active"].map(String::from);
     let windows = [("game", 1), ("playnite", 2)];

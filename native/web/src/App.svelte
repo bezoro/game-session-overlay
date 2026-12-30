@@ -238,7 +238,9 @@
         { id: "game", name: "Game" },
         { id: "active", name: "Active window" },
     ];
-    let monitors = $state<Rule[]>([]);
+    type ConnectedDisplay = Rule & { resolution: string | null };
+    let monitors = $state<Rule[] | null>();
+    const demoMonitors = $derived(session.demo);
     let priorities = $derived(
         profile.priority ??
             candidates.filter((c) =>
@@ -250,22 +252,43 @@
             ? { priority: priorities.map((r) => r.id) }
             : (profile.placement ?? "primary");
     }
-    async function editOrder() {
-        monitors = session.demo
-            ? [
-                  { id: "tv", name: "Living room TV · 3840×2160" },
-                  { id: "desk", name: "Desktop · 2560×1440" },
-              ]
-            : [];
-        go("Priority list");
-        if (!session.demo) {
-            const start = epoch;
-            const result = await invoke<Rule[]>("displays").catch(() => []);
-            if (start === epoch) monitors = result;
+    $effect(() => {
+        if (hidden || page !== "Priority list") return;
+        if (demoMonitors) {
+            monitors = [
+                { id: "tv", name: "Living room TV · 3840×2160" },
+                { id: "desk", name: "Desktop · 2560×1440" },
+            ];
+            return;
         }
+        // A stream can reconnect at another resolution while this list is open.
+        // Never allow a late reply from a previous visit to replace this one.
+        monitors = undefined;
+        let active = true;
+        let timer: number;
+        async function read() {
+            const list = await invoke<ConnectedDisplay[]>("displays").catch(() => null);
+            if (!active) return;
+            // An empty snapshot can also mean Windows is changing the display topology.
+            monitors = list?.length
+                ? list.map(({ id, name, resolution }) => ({
+                      id,
+                      name: resolution ? name + " · " + resolution : name,
+                  }))
+                : null;
+            timer = window.setTimeout(read, 3000);
+        }
+        void read();
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+    });
+    function currentDisplay(rule: Rule) {
+        return monitors?.find(display => display.id === rule.id);
     }
     function changeOrder(order: Rule[]) {
-        profile.priority = order;
+        profile.priority = order.map(rule => currentDisplay(rule) ?? rule);
         profile.placement = "priority";
         save();
     }
@@ -1936,7 +1959,7 @@
                             class="row"
                             onclick={() => {
                                 if (option === "priority") {
-                                    editOrder();
+                                    go("Priority list");
                                     return;
                                 }
                                 profile.placement = option;
@@ -2110,29 +2133,29 @@
                         </button>
                     {/if}
                     {#each priorities as item, index (item.id)}
-                        {@const offline =
-                            !candidates.some((c) => c.id === item.id) &&
-                            !monitors.some((m) => m.id === item.id)}
+                        {@const display = currentDisplay(item)}
+                        {@const label = display?.name ?? item.name}
+                        {@const offline = monitors && !display && !candidates.some(c => c.id === item.id)}
                         <div class="priorityRow">
-                            <small>{index + 1}</small><span title={item.name}>
-                                {item.name}{offline ? " (offline)" : ""}
+                            <small>{index + 1}</small><span title={label}>
+                                {label}{offline ? " (offline)" : ""}
                             </span>
                             <button
-                                aria-label={"Move " + item.name + " up"}
+                                aria-label={"Move " + label + " up"}
                                 disabled={index === 0}
                                 onclick={() => shiftRule(index, -1)}
                             >
                                 <ArrowUp />
                             </button>
                             <button
-                                aria-label={"Move " + item.name + " down"}
+                                aria-label={"Move " + label + " down"}
                                 disabled={index === priorities.length - 1}
                                 onclick={() => shiftRule(index, 1)}
                             >
                                 <ArrowDown />
                             </button>
                             <button
-                                aria-label={"Remove " + item.name}
+                                aria-label={"Remove " + label}
                                 onclick={async () => {
                                     changeOrder(
                                         priorities.filter(
@@ -2148,7 +2171,12 @@
                     {/each}
                     <p>Fallback · Primary display</p>
                     <h3>Add a priority</h3>
-                    {#each [...monitors, ...candidates].filter((c) => !priorities.some((r) => r.id === c.id)) as item (item.id)}
+                    {#if monitors === undefined}
+                        <p role="status">Checking displays…</p>
+                    {:else if monitors === null}
+                        <p role="status">Display list unavailable. Retrying…</p>
+                    {/if}
+                    {#each [...(monitors ?? []), ...candidates].filter((c) => !priorities.some((r) => r.id === c.id)) as item (item.id)}
                         <button
                             class="row"
                             onclick={async () => {
