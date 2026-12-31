@@ -612,6 +612,39 @@ dialog {
 }
 #dialog-title { overflow-wrap: anywhere; }
 #dialog-detail { overflow-wrap: anywhere; margin: .5em 0 1em; line-height: 1.35; opacity: .86; }
+.guidePrompt h2, .guidePrompt [role="status"] {
+    display: flex;
+    align-items: center;
+    gap: .45em;
+}
+.guidePrompt h2 svg { color: var(--accent); }
+.guidePrompt [role="status"] {
+    position: relative;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: var(--round, .58em);
+    padding: .85em .55em;
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    font-weight: 650;
+}
+.guidePrompt [role="status"] span {
+    background: var(--accent);
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: .16em;
+    width: 0;
+}
+.guidePrompt [role="status"] .holding {
+    animation: guide-hold 1s linear forwards;
+}
+.guidePrompt [role="status"] .full { width: 100%; }
+@keyframes guide-hold { to { width: 100%; } }
+.guidePrompt small {
+    display: block;
+    margin-top: .95em;
+    text-align: center;
+}
 dialog::backdrop {
     background: #000b;
     backdrop-filter: blur(4px);

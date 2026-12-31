@@ -140,6 +140,10 @@ The [hidden WebView2 check](src/webview_check.rs) runs with the [gallery check](
 
 Use **Window options → Restart as administrator** when a game requires it. Approve the Windows prompt for the same account. Choose **System → Return to standard mode** at any time, or accept the prompt after the last elevated game closes. Neither choice changes Start with Windows or replays a previous game action.
 
+Open the overlay with Guide. If Windows keeps an administrator game in front of a standard overlay, the panel blocks normal navigation and shows **Administrator access**. Tap Guide to dismiss. To restart only the overlay, use the same controller to hold Guide for one second. Release when prompted, then approve the Windows consent prompt. You may need to do this at the PC. Nothing changes the game's permissions or future startup.
+
+The prompt times out after 15 seconds. Losing the controller, changing foreground windows or closing the game cancels the request. This recovery is specific to Guide.
+
 Returning uses the [interactive Explorer desktop](https://devblogs.microsoft.com/oldnewthing/20131118-00/?p=2643/) to open this executable with normal permissions. The current overlay stays active until the replacement has checked its account, privileges and display and loaded the interface. If Explorer is unavailable, exit the overlay with **Ctrl+Alt+F11** and open its usual shortcut from the desktop.
 
 On a desktop with Explorer running, run `cargo test --locked --bin game-session-overlay -- --ignored --exact restart::standard::desktop_starts_a_standard_process --nocapture` to verify the launch and acknowledgement with two test processes. It requests no elevation, never takes the Guide listener and runs without a game. Testing an actual privilege change requires an elevated parent.

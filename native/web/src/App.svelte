@@ -443,9 +443,49 @@
             restarting = false;
         }
     }
+    let pendingFocus = false;
+    function nativeFocusConfirmed(token: number) {
+        if (hidden || token !== openingToken || (!pendingFocus && !guidePrompt)) return;
+        pendingFocus = false;
+        if (guidePrompt) {
+            guidePrompt = null;
+            popup.close();
+        }
+        offerAccess();
+    }
+    type GuidePhase = "offer" | "holding" | "release" | "starting" | "cancelled";
+    let guidePrompt = $state<{id: string; name: string; phase: GuidePhase} | null>(null);
+    // This dialog never sends a restart request. The host checks a fresh,
+    // physical Guide hold on the original slot after the first painted frame.
+    async function nativeGuidePrompt(token: number, id: string, phase: GuidePhase) {
+        if (!native || hidden || token !== openingToken) return;
+        if (phase !== "offer") {
+            if (guidePrompt?.id !== id) return;
+            guidePrompt.phase = phase;
+            return;
+        }
+        const target = session.windows.find(t => t.id === id);
+        if (guidePrompt || session.generation !== token || session.opening !== id ||
+            !target?.elevated || session.elevated !== false || session.demo || restarting) return;
+        cancelPad();
+        const offer = session.access;
+        if (offer?.kind === "elevate" && offer.window === id)
+            offered.delete(offer.kind + offer.instance);
+        const title = Array.from(appName(target));
+        const name = title.length > 48 ? title.slice(0, 47).join("") + "…" : title.join("");
+        guidePrompt = {id, name, phase};
+        await tick();
+        if (hidden || token !== openingToken || guidePrompt?.id !== id) return;
+        if (!popup.open) popup.showModal();
+        dialogOpen = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!hidden && token === openingToken && guidePrompt?.id === id && popup.open)
+                void invoke("guide_prompt_visible", {token, id}).catch(notify);
+        }));
+    }
     function offerAccess() {
         const offer = session.access;
-        if (!offer || hidden || popup.open || picker || tab || page || restarting ||
+        if (!offer || pendingFocus || guidePrompt || hidden || popup.open || picker || tab || page || restarting ||
             !native || session.demo || session.generation !== openingToken) return;
         const key = offer.kind + offer.instance;
         if (offered.has(key)) return;
@@ -788,6 +828,7 @@
     }
     function nativeOutside(token: number, escape = false) {
         if (hidden || token !== openingToken || (!escape && !dismissOutside)) return;
+        if (guidePrompt) { if (escape) hide(); return; }
         if (popup.open || (page === "Edit profile" && profileName !== profile.name)
             || page === "Profile name" || (page === "Keyboard" && main.querySelector("output:not(.empty)"))) {
             if (escape) notify("Finish editing or cancel before closing");
@@ -839,9 +880,11 @@
             await invoke("automation_applied", { id, stored });
         }
     }
-    async function show(token = 0, fromPad = false, automate = false) {
+    async function show(token = 0, fromPad = false, automate = false, waiting = false) {
+        pendingFocus = waiting;
         automation = automate;
         openingToken = token;
+        guidePrompt = null;
         pad = fromPad;
         pointer = false;
         windowFocused = document.hasFocus();
@@ -889,6 +932,7 @@
     }
     function markHidden() {
         hidden = true;
+        if (guidePrompt) { guidePrompt = null; popup.close(); }
         epoch++;
         cancelPad();
     }
@@ -1424,6 +1468,11 @@
     }
     function keydown(e: KeyboardEvent) {
         cancelPad();
+        if (guidePrompt) {
+            e.preventDefault();
+            if (e.key === "Escape") hide();
+            return;
+        }
         pad = false;
         if (
             e.target instanceof HTMLInputElement &&
@@ -1507,6 +1556,7 @@
         return key;
     }
     function controller(physical: string | null) {
+        if (guidePrompt) return;
         const key = physical === "Enter" || physical === "Escape"
             ? (mappedButton("A") === "A" ? physical : physical === "Enter" ? "Escape" : "Enter")
             : physical === "x" || physical === "y"
@@ -1588,6 +1638,8 @@
         time();
         Object.assign(window, {
             nativeShow: show,
+            nativeGuidePrompt,
+            nativeFocusConfirmed,
             nativeAutomation,
             nativeHidden: markHidden,
             nativeOutside,
@@ -2675,7 +2727,29 @@
         </button>
     </footer>
     {#if message}<aside role="status">{message}</aside>{/if}
-    <dialog onclose={()=>{dialogOpen=popup.open;if(!popup.open)recovery=false}} bind:this={popup} aria-labelledby="dialog-title" aria-describedby={detail ? "dialog-detail" : undefined}>
+    <dialog onclose={()=>{dialogOpen=popup.open;if(!popup.open)recovery=false}} bind:this={popup} aria-labelledby="dialog-title" aria-describedby={guidePrompt || detail ? "dialog-detail" : undefined}>
+        {#if guidePrompt}
+            <div class="guidePrompt">
+                <h2 id="dialog-title"><ShieldCheck />Administrator access</h2>
+                <p id="dialog-detail"><strong>{guidePrompt.name}</strong> kept focus. Restart the overlay as administrator to use it here. Windows will ask for permission.</p>
+                <div role="status" aria-live="polite">
+                    {#if guidePrompt.phase === "starting"}
+                        Check the Windows permission prompt
+                    {:else if guidePrompt.phase === "cancelled"}
+                        Restart cancelled
+                    {:else}
+                        <Gamepad2 />
+                        {#if guidePrompt.phase === "release"}Release Guide to restart
+                        {:else if guidePrompt.phase === "holding"}Keep holding Guide…
+                        {:else}Hold Guide for 1 second{/if}
+                        <span class:holding={guidePrompt.phase === "holding"} class:full={guidePrompt.phase === "release"}></span>
+                    {/if}
+                </div>
+                {#if guidePrompt.phase !== "starting" && guidePrompt.phase !== "cancelled"}
+                    <small>Tap Guide to dismiss</small>
+                {/if}
+            </div>
+        {:else}
         <h2 id="dialog-title">{modal}</h2>
         {#if detail}<p id="dialog-detail">{detail}</p>{/if}
         <div class="pair">
@@ -2689,5 +2763,6 @@
                 {acceptLabel}
             </button>
         </div>
+        {/if}
     </dialog>
 </article>

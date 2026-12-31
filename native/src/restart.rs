@@ -280,10 +280,33 @@ impl Replacement {
     }
 }
 
+enum Origin {
+    Panel(Option<String>),
+    HeldGuide(Identity),
+}
+
+// Only the native input reader can authorize this path. Never allow a
+// WebView command to select a different focus owner for the restart.
+pub(super) fn from_guide(
+    window: WebviewWindow,
+    token: u32,
+    game: Identity,
+    handoff: focus::Handoff,
+) -> Result<(), String> {
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return Err("Restart already pending.".into());
+    }
+    let result = transfer(window, token, Origin::HeldGuide(game), handoff);
+    if result.is_err() {
+        BUSY.store(false, Ordering::Release);
+    }
+    result
+}
+
 fn transfer(
     window: WebviewWindow,
     token: u32,
-    id: Option<String>,
+    origin: Origin,
     handoff: focus::Handoff,
 ) -> Result<(), String> {
     let owner = handle(&window);
@@ -293,7 +316,18 @@ fn transfer(
             && !focus::closing()
             && unsafe { IsWindowVisible(owner) != 0 }
     };
-    if !valid() || flag("--demo") || !focus::accepts_input(owner) {
+    let (id, focus_owner) = match origin {
+        Origin::Panel(id) => (id, owner as usize),
+        Origin::HeldGuide(game) => (Some(game.key()), game.handle()),
+    };
+    let authorized = || {
+        if focus_owner == owner as usize {
+            focus::accepts_input(owner)
+        } else {
+            unsafe { GetForegroundWindow() as usize == focus_owner }
+        }
+    };
+    if !valid() || flag("--demo") || !authorized() {
         return Err("Session changed.".into());
     }
     let admin = id.is_some();
@@ -317,8 +351,8 @@ fn transfer(
         monitor: unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONULL) } as usize,
     };
     let grant = create(&event_name(&req.nonce, &account()?, 0))?;
-    handoff.before_switch(token, owner as usize)?;
-    if !req.valid() || !valid() || !focus::accepts_input(owner) {
+    handoff.before_switch(token, focus_owner)?;
+    if !req.valid() || !valid() || !authorized() {
         return Err("Game or display changed.".into());
     }
     log(if admin {
@@ -326,9 +360,7 @@ fn transfer(
     } else {
         "restart requesting standard desktop"
     });
-    let child = Replacement::start(&req, || {
-        valid() && focus::accepts_input(owner) && req.valid()
-    })?;
+    let child = Replacement::start(&req, || req.valid() && valid() && authorized())?;
     log("restart waiting for replacement");
     if !child.wait_for_ready(valid) || !req.valid() || !valid() {
         return Err("Restart cancelled. This overlay is still running.".into());
@@ -355,7 +387,7 @@ pub async fn change_access(
     // can already be initialized for a different COM apartment.
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let worker = std::thread::Builder::new().spawn(move || {
-        let result = transfer(window, token, id, handoff);
+        let result = transfer(window, token, Origin::Panel(id), handoff);
         let _ = tx.blocking_send(result);
     });
     let result = if worker.is_ok() {

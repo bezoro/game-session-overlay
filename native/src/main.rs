@@ -45,7 +45,15 @@ use windows_sys::Win32::{
 };
 static ACTIVATION: OnceLock<instance::Activation> = OnceLock::new();
 static PREV: Mutex<Option<Identity>> = Mutex::new(None);
-static OPEN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+struct OpeningPad {
+    slot: u32,
+    connection: focus::Handoff,
+}
+struct Opening {
+    start: Instant,
+    pad: Option<OpeningPad>,
+}
+static OPEN: Mutex<Option<Opening>> = Mutex::new(None);
 #[cfg(test)]
 fn live_steam_game() -> String {
     env::var("GSO_TEST_GAME_EXE").unwrap_or_else(|_| "MonsterHunterWilds.exe".to_owned())
@@ -291,7 +299,7 @@ fn exercise_hidden_panel() -> std::collections::BTreeSet<u32> {
     }
 }
 
-fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
+fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<OpeningPad>) {
     if focus::closing() {
         return;
     }
@@ -364,11 +372,15 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     }
     sounds::play(sounds::Cue::Open, 1);
     let _ = w.set_focus();
-    *OPEN.lock().unwrap() = Some((start, from_pad));
+    *OPEN.lock().unwrap() = Some(Opening {
+        start,
+        pad: opening_pad,
+    });
     outside::visible(true);
     let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    let pending_focus = from_pad && unsafe { GetForegroundWindow() != h };
     let _ = w.eval(format!(
-        "window.nativeShow({generation},{from_pad},{})",
+        "window.nativeShow({generation},{from_pad},{},{pending_focus})",
         automation::enabled()
     ));
 }
@@ -458,8 +470,8 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
     if token != desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
-    if let Some((t, from_pad)) = OPEN.lock().unwrap().take() {
-        focus::confirm(window.clone(), token, web_focus, from_pad);
+    if let Some(Opening { start: t, pad }) = OPEN.lock().unwrap().take() {
+        focus::confirm(window.clone(), token, web_focus, pad);
         log(&format!(
             "frame_ms={} focused={} web_focus={}",
             t.elapsed().as_millis(),
@@ -468,7 +480,7 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
+fn toggle(w: &WebviewWindow, destination: Destination, opening_pad: Option<OpeningPad>) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
@@ -838,7 +850,13 @@ fn controller(w: WebviewWindow) {
                 found.filter(|_| active).map(|slot| (slot, gamepad)),
                 guide_released,
             );
-            if guide_released && !testing {
+            let recovery =
+                !active && outside::panel_visible() && focus::recovery::sample(now, &states);
+            if guide_released && !testing && !recovery {
+                let opening = found.map(|slot| OpeningPad {
+                    slot,
+                    connection: focus::Handoff::capture(),
+                });
                 let placement = PLACEMENT.lock().unwrap().clone();
                 let foreground = GetForegroundWindow() as usize;
                 let destination = if IsWindowVisible(h) != 0 {
@@ -853,7 +871,7 @@ fn controller(w: WebviewWindow) {
                             .map_or(Destination::Primary, Destination::Monitor),
                     }
                 };
-                toggle(&w, destination, found)
+                toggle(&w, destination, opening)
             }
             let k = if found.is_some() {
                 direction(gamepad, settings.deadzone)
@@ -1101,6 +1119,7 @@ fn main() {
             display::hdr::preview::answer_hdr,
             controller_cursor,
             frame,
+            focus::recovery::guide_prompt_visible,
             conceal,
             quit,
             outside::dismiss_on_click,

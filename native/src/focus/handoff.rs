@@ -48,7 +48,7 @@ pub fn pause_polling() {
     PADS.lock().unwrap().slots = 0;
 }
 
-fn neutral(pad: XINPUT_GAMEPAD) -> bool {
+pub(super) fn neutral(pad: XINPUT_GAMEPAD) -> bool {
     pad.wButtons == 0
         && pad.bLeftTrigger < 30
         && pad.bRightTrigger < 30

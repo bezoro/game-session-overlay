@@ -858,6 +858,7 @@ try {
                     return {
                         generation: window.access ? window.opening : window.stalled ? 13 : 11,
                         access: window.access,
+                        opening: window.access ? "game" : null,
                         elevated: window.access?.kind === "return",
                         controller: window.testPad === undefined ? { Slot: 0, Source: "WiredOrVirtual", Level: null } : window.testPad,
                         foreground: "game",
@@ -1354,6 +1355,57 @@ try {
         window.access = {kind, instance, window: "game"};
         await window.nativeShow(++window.opening);
     }, [kind, instance]);
+    // A document can have focus even while Windows still directs input to the
+    // elevated game. An acknowledgement must never itself request elevation.
+    await steam.bringToFront();
+    await steam.evaluate(async () => {
+        const api = window.__TAURI_INTERNALS__;
+        const invoke = api.invoke;
+        window.visiblePrompts = [];
+        api.invoke = (cmd, args) => {
+            if (cmd === "guide_prompt_visible") {
+                window.visiblePrompts.push(args);
+                return Promise.resolve();
+            }
+            return invoke(cmd, args);
+        };
+        window.access = {kind: "elevate", instance: "blocked", window: "game"};
+        await window.nativeShow(++window.opening, true, false, true);
+        await window.nativeGuidePrompt(window.opening-1, "game", "offer");
+        await window.nativeGuidePrompt(window.opening, "other", "offer");
+    });
+    assert.equal(await steam.locator("dialog").isVisible(), false);
+    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","offer"));
+    await steam.waitForFunction(() => window.visiblePrompts.length === 1);
+    const activeOpening = await steam.evaluate(()=>window.opening);
+    assert.deepEqual(await steam.evaluate(()=>window.visiblePrompts), [{token:activeOpening,id:"game"}]);
+    const instruction = steam.locator("dialog .guidePrompt");
+    await instruction.getByText("Hold Guide for 1 second").waitFor();
+    await steam.evaluate(() => {
+        for(const key of ["ArrowDown", "Enter", "", "x", "", "Escape", ""]) window.nativeKey(key);
+        window.nativeFocusConfirmed(window.opening-1);
+        window.nativeGuidePrompt(window.opening,"game","holding");
+        window.nativeGuidePrompt(window.opening,"other","cancelled");
+    });
+    await instruction.getByText("Keep holding Guide…").waitFor();
+    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","release"));
+    await instruction.getByText("Release Guide to restart").waitFor();
+    await steam.keyboard.press("Enter");
+    assert.equal(await steam.evaluate(()=>window.restartArgs), undefined);
+    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","starting"));
+    await instruction.getByText("Check the Windows permission prompt").waitFor();
+    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","cancelled"));
+    await instruction.getByText("Restart cancelled").waitFor();
+    await steam.evaluate(async () => {
+        window.nativeHidden();
+        await window.nativeGuidePrompt(window.opening,"game","offer");
+        await window.nativeShow(++window.opening,true,false,true);
+        await window.nativeGuidePrompt(window.opening-1,"game","release");
+        window.nativeFocusConfirmed(window.opening);
+    });
+    await steam.getByText("Not now", {exact: true}).click();
+    assert.equal(await steam.evaluate(()=>window.visiblePrompts.length),1);
+    assert.equal(await steam.evaluate(()=>window.restartArgs),undefined);
     await access("elevate", "one");
     await steam.getByText("Not now", {exact: true}).click();
     await access("elevate", "one");

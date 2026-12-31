@@ -10,6 +10,7 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicU32 = AtomicU32::new(0);
 
 mod handoff;
+pub mod recovery;
 pub use handoff::{observe_pads, pause_polling, Handoff};
 
 pub fn reset_navigation() {
@@ -180,7 +181,13 @@ fn persistent_launcher_activation_hides_instead_of_fighting_for_focus() {
     );
 }
 
-pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: bool) {
+pub fn confirm(
+    window: WebviewWindow,
+    token: u32,
+    web_focus: bool,
+    mut opening_pad: Option<OpeningPad>,
+) {
+    let from_pad = opening_pad.is_some();
     let h = handle(&window) as usize;
     let previous = *PREV.lock().unwrap();
     std::thread::spawn(move || {
@@ -207,6 +214,15 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
         let mut repaired = Vec::new();
         while current() && attempts < 30 {
             let native = focused(our);
+            // An elevated game can retain the foreground even though the
+            // WebView reports focus. Never enable background navigation.
+            if !native && !ready && attempts >= 3 && opening_pad.is_some() {
+                if let (Some(pad), Some(target)) = (opening_pad.take(), previous) {
+                    if recovery::offer(&window, token, pad, target) {
+                        return;
+                    }
+                }
+            }
             if retry && !can_retry(from_pad, switching_windows(), start.elapsed()) {
                 log("launcher watch ended: window switch or deadline");
                 retry = false;
@@ -290,8 +306,12 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
                 if !current() {
                     return;
                 }
+                opening_pad = None;
                 READY.store(token, Ordering::Release);
                 log("focus confirmed: native, webview and previous window");
+                if from_pad {
+                    let _ = window.eval(format!("window.nativeFocusConfirmed({token})"));
+                }
                 if launchers.is_empty() && !retry {
                     return;
                 }

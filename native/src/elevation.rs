@@ -14,7 +14,7 @@ pub enum Offer {
 
 static TRACKED: Mutex<Vec<ProcessInstance>> = Mutex::new(Vec::new());
 
-fn game(t: &Target) -> bool {
+pub(crate) fn game(t: &Target) -> bool {
     !targets::launcher(&t.process) && !t.process.eq_ignore_ascii_case("explorer.exe")
 }
 

@@ -31,8 +31,11 @@ pub fn dismiss_on_click(enabled: bool) {
     ENABLED.store(enabled, Release);
     update();
 }
+pub fn panel_visible() -> bool {
+    VISIBLE.load(Acquire)
+}
 fn watching() -> bool {
-    VISIBLE.load(Acquire) && ENABLED.load(Acquire)
+    panel_visible() && ENABLED.load(Acquire)
 }
 
 pub struct Listener {
