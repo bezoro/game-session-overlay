@@ -66,9 +66,19 @@ fn matches_target(link: &IShellLinkW, exe: &Path) -> windows::core::Result<bool>
     if target == exe {
         return Ok(true);
     }
+    // The Shell expands 8.3 aliases and restores the on-disk spelling.
+    // Ask it to format only our own path. Never resolve a foreign link just
+    // to compare names or assume directories are case-insensitive.
+    let expected = destination(&for_executable(exe)?)?;
+    if expected.file_name().is_none() {
+        return Ok(false);
+    }
+    if target == expected {
+        return Ok(true);
+    }
     if installation::installed()
-        || target.file_name() != exe.file_name()
-        || !same_local_drive(&target, exe)
+        || target.file_name() != expected.file_name()
+        || !same_local_drive(&target, &expected)
         || target.parent() != Some(directory(link)?.as_path())
         || !target
             .symlink_metadata()
@@ -79,7 +89,7 @@ fn matches_target(link: &IShellLinkW, exe: &Path) -> windows::core::Result<bool>
     let flags = SLR_NO_UI.0 | SLR_NOSEARCH.0 | SLR_NOUPDATE.0 | SLR_NOLINKINFO.0;
     unsafe { link.Resolve(Default::default(), flags as u32 | (500 << 16))? };
     // Resolve can report success even though the old target disappeared.
-    Ok(destination(link)? == exe && exe.parent() == Some(directory(link)?.as_path()))
+    Ok(destination(link)? == expected && expected.parent() == Some(directory(link)?.as_path()))
 }
 
 fn load(bytes: &[u8]) -> windows::core::Result<IShellLinkW> {
@@ -92,11 +102,20 @@ fn load(bytes: &[u8]) -> windows::core::Result<IShellLinkW> {
     }
 }
 
-fn encode(exe: &Path) -> windows::core::Result<Vec<u8>> {
+fn for_executable(exe: &Path) -> windows::core::Result<IShellLinkW> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe))?;
-        link.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap()))?;
+        Ok(link)
+    }
+}
+
+fn encode(exe: &Path) -> windows::core::Result<Vec<u8>> {
+    unsafe {
+        let link = for_executable(exe)?;
+        let target = destination(&link)?;
+        let folder = target.parent().ok_or_else(windows::core::Error::empty)?;
+        link.SetWorkingDirectory(&HSTRING::from(folder))?;
         link.SetArguments(&HSTRING::from(ARGS))?;
         let file: IPersistStream = link.cast()?;
         let stream = SHCreateMemStream(None).ok_or_else(windows::core::Error::empty)?;
@@ -238,6 +257,38 @@ mod tests {
         fn drop(&mut self) {
             // Each fixture owns only the unique folder it created above.
             let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn startup_round_trip_accepts_shell_expansion_of_the_executable_folder() {
+        use std::os::windows::ffi::OsStrExt;
+        let _com = super::super::apartment().unwrap();
+        let fixture = Fixture::create("alias");
+        let path = &fixture.shortcut;
+        let folder = fixture.exe.parent().unwrap();
+        let alternate = fixture.root.join("OLD FOLDER").join("Overlay.exe");
+        let input: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+        let mut output = vec![0; 32768];
+        let count =
+            unsafe { GetShortPathNameW(input.as_ptr(), output.as_mut_ptr(), output.len() as u32) }
+                as usize;
+        // Windows can return the original path when 8.3 names are disabled.
+        assert!(count > 0 && count < output.len());
+        let short = PathBuf::from(decode(&output)).join("Overlay.exe");
+        for alias in [short, alternate] {
+            if !alias.is_file() {
+                // This directory may be case-sensitive.
+                assert!(apply(path, &alias, Some(false)).is_err());
+                continue;
+            }
+            let original = fs::read(path).unwrap();
+            assert!(registered(path, &alias).unwrap());
+            assert!(apply(path, &alias, Some(true)).unwrap());
+            assert_eq!(fs::read(path).unwrap(), original);
+            assert!(!apply(path, &alias, Some(false)).unwrap());
+            assert!(apply(path, &alias, Some(true)).unwrap());
+            assert!(registered(path, &fixture.exe).unwrap());
         }
     }
 
