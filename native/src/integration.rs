@@ -1,17 +1,12 @@
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::{
     menu::MenuBuilder,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-use windows::{
-    core::{Interface, HSTRING},
-    Win32::{
-        System::Com::*,
-        UI::Shell::{
-            FOLDERID_Startup, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
-        },
-    },
+use windows::Win32::{
+    System::Com::*,
+    UI::Shell::{FOLDERID_Startup, SHGetKnownFolderPath, KF_FLAG_DEFAULT},
 };
 
 pub fn tray(window: &WebviewWindow) -> tauri::Result<()> {
@@ -88,56 +83,9 @@ fn startup_path() -> Result<PathBuf, String> {
         Ok(PathBuf::from(path.map_err(|e| e.to_string())?).join(startup_name()))
     }
 }
-fn read_link(path: &Path) -> windows::core::Result<(PathBuf, String)> {
-    unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        let file: IPersistFile = link.cast()?;
-        file.Load(&HSTRING::from(path), STGM_READ)?;
-        let mut exe = vec![0; 32768];
-        let mut args = vec![0; 32768];
-        link.GetPath(&mut exe, std::ptr::null_mut(), 0)?;
-        link.GetArguments(&mut args)?;
-        let decode =
-            |s: &[u16]| String::from_utf16_lossy(s.split(|c| *c == 0).next().unwrap_or_default());
-        Ok((PathBuf::from(decode(&exe)), decode(&args)))
-    }
-}
-fn write_link(path: &Path, exe: &Path) -> windows::core::Result<()> {
-    unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        link.SetPath(&HSTRING::from(exe))?;
-        link.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap()))?;
-        link.SetArguments(&HSTRING::from(ARGS))?;
-        let file: IPersistFile = link.cast()?;
-        file.Save(&HSTRING::from(path), true)
-    }
-}
-fn registered(path: &Path, exe: &Path) -> Result<bool, String> {
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(false);
-    }
-    if path.symlink_metadata().is_ok_and(|meta| meta.is_file())
-        && read_link(path).is_ok_and(|(target, args)| target == exe && args == ARGS)
-    {
-        return Ok(true);
-    }
-    Err("Another shortcut uses this name. Check the Startup folder.".into())
-}
-fn apply(path: &Path, exe: &Path, desired: Option<bool>) -> Result<bool, String> {
-    let before = registered(path, exe)?;
-    let Some(enabled) = desired.filter(|v| *v != before) else {
-        return Ok(before);
-    };
-    if enabled {
-        write_link(path, exe).map_err(|e| e.to_string())?;
-    } else {
-        std::fs::remove_file(path).map_err(|e| e.to_string())?;
-    }
-    if registered(path, exe)? != enabled {
-        return Err("Startup change was not confirmed.".into());
-    }
-    Ok(enabled)
-}
+mod startup_link;
+use startup_link::apply;
+
 // The uninstall hook only removes a link owned by this executable with the
 // exact arguments we wrote. Refuse mismatched, redirected or foreign links.
 pub fn unregister_on_uninstall() {
@@ -148,8 +96,23 @@ pub fn unregister_on_uninstall() {
     }
 }
 
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub enum Startup {
+    Off,
+    On,
+    Blocked,
+}
+
+fn startup_state(registered: bool, blocked: bool) -> Startup {
+    match (registered, blocked) {
+        (false, _) => Startup::Off,
+        (true, true) => Startup::Blocked,
+        (true, false) => Startup::On,
+    }
+}
+
 #[tauri::command]
-pub async fn startup(enabled: Option<bool>) -> Result<bool, String> {
+pub async fn startup(enabled: Option<bool>) -> Result<Startup, String> {
     if flag("--demo") || flag("--verify") {
         return Err("Unavailable in preview mode.".into());
     }
@@ -160,18 +123,26 @@ pub async fn startup(enabled: Option<bool>) -> Result<bool, String> {
             let _com = apartment()?;
             let exe = env::current_exe().map_err(|e| e.to_string())?;
             let path = startup_path()?;
-            if enabled != Some(false)
-                && disabled_by_windows()
-                && (enabled == Some(true) || registered(&path, &exe)?)
-            {
-                return Err("Enable Game Session Overlay in Windows Startup Apps.".into());
-            }
-            apply(&path, &exe, enabled)
+            // The shortcut is ours. The independent approval in Startup
+            // Apps belongs to Windows. Never change it to force an opt-in.
+            let registered = apply(&path, &exe, enabled)?;
+            Ok(startup_state(
+                registered,
+                registered && disabled_by_windows(),
+            ))
         })());
     });
     rx.recv()
         .await
         .ok_or("The Windows startup worker stopped.")?
+}
+
+#[test]
+fn disabled_shortcuts_can_still_be_removed() {
+    assert_eq!(startup_state(true, false), Startup::On);
+    assert_eq!(startup_state(true, true), Startup::Blocked);
+    assert_eq!(startup_state(false, true), Startup::Off);
+    assert_eq!(startup_state(false, false), Startup::Off);
 }
 
 #[test]
@@ -182,7 +153,7 @@ fn startup_round_trip_preserves_other_shortcuts() {
     assert!(!apply(&path, &exe, None).unwrap());
     assert!(apply(&path, &exe, Some(true)).unwrap());
     assert!(apply(&path, &exe, Some(true)).unwrap());
-    assert!(apply(&path, Path::new("other.exe"), Some(false)).is_err());
+    assert!(apply(&path, std::path::Path::new("other.exe"), Some(false)).is_err());
     assert!(apply(&path, &exe, None).unwrap());
     assert!(!apply(&path, &exe, Some(false)).unwrap());
 }
@@ -201,9 +172,8 @@ fn disabled_by_windows() -> bool {
 fn read_installed_shortcut() {
     let _com = apartment().unwrap();
     let path = startup_path().unwrap();
-    let (exe, args) = read_link(&path).unwrap();
+    let exe = startup_link::test_target(&path);
     assert!(exe.is_file());
-    assert_eq!(args, ARGS);
-    assert!(registered(&path, &exe).unwrap());
+    assert!(startup_link::registered(&path, &exe).unwrap());
     assert!(!disabled_by_windows());
 }

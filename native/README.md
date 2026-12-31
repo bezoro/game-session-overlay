@@ -138,7 +138,11 @@ The [hidden WebView2 check](src/webview_check.rs) runs with the [gallery check](
 
 ### Windows integration
 
-Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. System → Preferences → Start with Windows controls the per-user Game Session Overlay - Preview.lnk shortcut in the Windows Startup folder. It launches the current executable with --startup --guide and respects the saved activation preference. Windows Startup Apps can disable the shortcut independently. A conflicting shortcut is preserved. Before moving this portable build, turn startup off and enable it from the new location.
+Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. **System → Preferences → Start with Windows** controls a per-user shortcut in the Windows Startup folder. The portable host uses **Game Session Overlay - Preview.lnk** and the installed host uses **Game Session Overlay.lnk**. Both start hidden with `--startup --guide` and honor your controller preference.
+
+If Windows disables the shortcut, enable it in **Settings → Apps → Startup** and choose **Check again** in the overlay. **Remove startup shortcut** lets you opt out even while Windows has blocked it. The overlay never changes the Windows approval.
+
+Windows can track a moved portable folder on the same local NTFS volume. The overlay recognizes the moved executable only if Windows confirms its new path, working directory and original arguments. Checking the setting does not rewrite the shortcut. Windows can update it when it launches the link. Before copying to another drive or switching to an installed version, turn startup off in the original copy. Enable it again from the new one. A conflicting or unrecognized shortcut is preserved.
 
 On a monitor change, the host verifies physical bounds before showing the panel and again when applying the profile side. Diagnostics report the detected screen and actual panel rectangle.
 

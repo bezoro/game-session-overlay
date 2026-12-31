@@ -896,7 +896,9 @@
         if (native) desktop.hide().catch(notify);
         else markHidden();
     }
-    let startWithWindows = $state<boolean | null>(null);
+    type Startup = "On" | "Off" | "Blocked";
+    let startWithWindows = $state<Startup | null>(null);
+    let startupButton = $state<HTMLButtonElement>();
     let startupBusy = $state(false);
     let startupError = $state("");
     let demoStartup = true;
@@ -907,9 +909,9 @@
         try {
             if (session.demo) {
                 if (enabled !== undefined) demoStartup = enabled;
-                startWithWindows = demoStartup;
+                startWithWindows = demoStartup ? "On" : "Off";
             } else {
-                startWithWindows = await invoke<boolean>("startup", { enabled: enabled ?? null });
+                startWithWindows = await invoke<Startup>("startup", { enabled: enabled ?? null });
             }
         } catch (error) {
             startWithWindows = null;
@@ -2286,13 +2288,26 @@
                         Dismiss on outside click<small>{dismissOutside ? "On" : "Off"}</small>
                     </button>
                     <h3>Windows</h3>
-                    <button class="row" aria-pressed={startWithWindows ?? undefined}
+                    <button class="row" bind:this={startupButton}
+                        aria-pressed={startWithWindows === null ? undefined : startWithWindows === "On"}
                         aria-busy={startupBusy}
-                        onclick={() => checkStartup(startWithWindows === null ? undefined : !startWithWindows)}>
-                        Start with Windows<small>{startupBusy ? "Checking…" : startWithWindows === null ? "Retry" : startWithWindows ? "On" : "Off"}</small>
+                        onclick={() => checkStartup(
+                            startWithWindows === null || startWithWindows === "Blocked"
+                                ? undefined : startWithWindows === "Off"
+                        )}>
+                        Start with Windows<small>{startupBusy ? "Checking…" : startWithWindows === "Blocked" ? "Check again" : startWithWindows ?? "Retry"}</small>
                     </button>
-                    {#if startupError}<p role="alert">{startupError}</p>
-                    {:else}<p>Start hidden at sign-in. Use the tray icon to show the overlay or exit.</p>{/if}
+                    {#if startupError}
+                        <p role="alert">{startupError}</p>
+                    {:else if startWithWindows === "Blocked"}
+                        <p role="status">Windows disabled this shortcut. Enable it in Startup Apps to start at sign-in.</p>
+                        <button class="row" onclick={() => {
+                            startupButton?.focus();
+                            void checkStartup(false);
+                        }}><Trash2 />Remove startup shortcut</button>
+                    {:else}
+                        <p>Start hidden at sign-in. Use the tray icon to show the overlay or exit.</p>
+                    {/if}
                 {:else if page}
                     <h2>{page}</h2>
                     <button onclick={() => back()}>Back</button>

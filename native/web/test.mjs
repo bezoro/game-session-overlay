@@ -1169,6 +1169,42 @@ try {
     await steam.bringToFront();
     await steam.getByRole("button", { name: "System", exact: true }).click();
     await steam.getByRole("button", { name: "Preferences", exact: true }).click();
+    const windowsStart = steam.getByRole("button", { name: /^Start with Windows/ });
+    await steam.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        const previous = api.invoke;
+        window.startupRequests = [];
+        window.startupState = "Blocked";
+        api.invoke = async (cmd, args) => {
+            if (cmd !== "startup") return previous(cmd, args);
+            window.startupRequests.push(args.enabled);
+            if (window.startupState === "Conflict") throw "Another shortcut uses this name.";
+            if (args.enabled === false) return "Off";
+            return window.startupState;
+        };
+    });
+    await steam.keyboard.press("Escape");
+    await steam.getByRole("button", { name: "Preferences", exact: true }).click();
+    const removeStartup = steam.getByRole("button", { name: "Remove startup shortcut" });
+    await removeStartup.waitFor();
+    assert.equal(await windowsStart.getAttribute("aria-pressed"), "false");
+    await steam.evaluate(() => window.startupState = "On");
+    await windowsStart.click();
+    await removeStartup.waitFor({ state: "detached" });
+    assert.equal(await windowsStart.getAttribute("aria-pressed"), "true");
+    await steam.evaluate(() => window.startupState = "Blocked");
+    await steam.keyboard.press("Escape");
+    await steam.getByRole("button", { name: "Preferences", exact: true }).click();
+    await removeStartup.focus();
+    await steam.keyboard.press("Enter");
+    await removeStartup.waitFor({ state: "detached" });
+    assert.ok(await windowsStart.evaluate(node => node === document.activeElement));
+    assert.equal(await windowsStart.getAttribute("aria-pressed"), "false");
+    await steam.evaluate(() => window.startupState = "Conflict");
+    await windowsStart.click();
+    await steam.getByText("Another shortcut uses this name.").waitFor();
+    await windowsStart.click();
+    assert.deepEqual(await steam.evaluate(() => window.startupRequests), [null, null, null, false, true, null]);
     await steam.getByRole("button", { name: /^Navigation sounds/ }).click();
     await steam.evaluate(() => {
         const write = Storage.prototype.setItem;
