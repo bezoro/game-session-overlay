@@ -7,7 +7,12 @@ pub(super) enum SessionShortcut {
 
 impl SessionShortcut {
     // Run on a worker after release and hide. Never retry a toggle.
-    pub(super) fn deliver(self, id: Identity, token: u32) -> Result<(), String> {
+    pub(super) fn deliver(
+        self,
+        id: Identity,
+        token: u32,
+        handoff: focus::Handoff,
+    ) -> Result<(), String> {
         let active = || {
             desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
                 && id.current()
@@ -22,9 +27,10 @@ impl SessionShortcut {
         if !active() {
             return Err("Session window did not receive focus.".into());
         }
+        let ready = || handoff.still_released() && active();
         match self {
-            Self::Steam(binding) => steam::request(id, binding, active),
-            Self::GameBar => send(&[VK_LWIN, VK_G], active),
+            Self::Steam(binding) => steam::request(id, binding, ready),
+            Self::GameBar => send(&[VK_LWIN, VK_G], ready),
         }
     }
 }
@@ -109,7 +115,7 @@ impl Composition {
             events: text_events(text)?,
         })
     }
-    pub fn deliver(self, token: u32) {
+    pub fn deliver(self, token: u32, handoff: focus::Handoff) {
         let current = || {
             desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
                 && self.target.current()
@@ -127,6 +133,7 @@ impl Composition {
             if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .iter()
                 .any(|v| GetAsyncKeyState(*v as i32) < 0)
+                || !handoff.still_released()
                 || !current()
                 || GetForegroundWindow() as usize != self.target.handle()
             {

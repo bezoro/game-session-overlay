@@ -179,9 +179,10 @@ pub async fn act(
             | Operation::Restore
     );
     let owner = handle(&window) as usize;
+    let handoff = focus.then(focus::Handoff::capture);
     let (target, binding) = worker(move || {
-        if focus {
-            super::focus::before_switch(token, owner)?;
+        if let Some(pads) = handoff {
+            pads.before_switch(token, owner)?;
         }
         let windows = targets::discover()?;
         let t = windows
@@ -205,7 +206,10 @@ pub async fn act(
             _ => None,
         };
         let h = t.identity.handle() as *mut _;
-        if !t.identity.current() || !owns_dispatch(token, owner) {
+        if !t.identity.current()
+            || !owns_dispatch(token, owner)
+            || handoff.is_some_and(|pads| !pads.current())
+        {
             return Err("Session changed.".into());
         }
         unsafe {
@@ -259,11 +263,11 @@ pub async fn act(
         Ok((t.identity, binding))
     })
     .await?;
-    if focus && target.current() && permitted(token) {
+    if let Some(pads) = handoff.filter(|_| target.current() && permitted(token)) {
         window
             .clone()
             .run_on_main_thread(move || {
-                if permitted(token) && target.current() {
+                if pads.current() && permitted(token) && target.current() {
                     *PREV.lock().unwrap() = Some(target);
                     if let Some(binding) = binding {
                         focus::dismiss_with_shortcut(window, target, binding);
@@ -334,16 +338,16 @@ pub async fn launch(
         "Playnite" | "Steam" | "Sound settings" | "Task View"
     );
     let owner = handle(&window) as usize;
+    let handoff = focus::Handoff::capture();
     worker(move || {
-        focus::before_switch(token, owner)?;
+        handoff.before_switch(token, owner)?;
+        let valid = || handoff.current() && owns_dispatch(token, owner);
         let uri = match action.as_str() {
             "Task View" => {
-                return shortcuts::send(&[VK_LWIN, VK_TAB], || owns_dispatch(token, owner));
+                return shortcuts::send(&[VK_LWIN, VK_TAB], valid);
             }
             "Steam" => "steam://open/bigpicture",
-            "Playnite" => {
-                return playnite::launch(playnite.as_ref(), || owns_dispatch(token, owner))
-            }
+            "Playnite" => return playnite::launch(playnite.as_ref(), valid),
             "Sound settings" => "ms-settings:sound",
 
             "Keyboard" => "osk.exe",
@@ -367,7 +371,7 @@ pub async fn launch(
             );
         }
         let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        if !owns_dispatch(token, owner) {
+        if !valid() {
             return Err("Session changed".into());
         }
         let result = unsafe {

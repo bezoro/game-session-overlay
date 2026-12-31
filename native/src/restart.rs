@@ -266,10 +266,16 @@ fn launch(req: &Request) -> Result<OwnedHandle, String> {
     }
 }
 
-fn transfer(window: WebviewWindow, token: u32, id: Option<String>) -> Result<(), String> {
+fn transfer(
+    window: WebviewWindow,
+    token: u32,
+    id: Option<String>,
+    handoff: focus::Handoff,
+) -> Result<(), String> {
     let owner = handle(&window);
     let valid = || {
-        desktop::GENERATION.load(Ordering::Acquire) == token
+        handoff.current()
+            && desktop::GENERATION.load(Ordering::Acquire) == token
             && !focus::closing()
             && unsafe { IsWindowVisible(owner) != 0 }
     };
@@ -297,7 +303,7 @@ fn transfer(window: WebviewWindow, token: u32, id: Option<String>) -> Result<(),
         monitor: unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONULL) } as usize,
     };
     let grant = create(&event_name(&req.nonce, &account()?, 0))?;
-    focus::before_switch(token, owner as usize)?;
+    handoff.before_switch(token, owner as usize)?;
     if !req.valid() || !valid() || !focus::accepts_input(owner) {
         return Err("Game or display changed.".into());
     }
@@ -335,8 +341,9 @@ pub async fn change_access(
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("Restart already pending.".into());
     }
+    let handoff = focus::Handoff::capture();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = transfer(window, token, id);
+        let result = transfer(window, token, id, handoff);
         if result.is_err() {
             BUSY.store(false, Ordering::Release);
         }

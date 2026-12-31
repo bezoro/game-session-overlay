@@ -941,6 +941,22 @@ try {
     assert.equal((await pads.locator(".battery").textContent()).trim(), "Medium");
     await readPad(1, "Low");
     await lowWarning.waitFor();
+
+    // Losing the pad between press and release cancels the pending shortcut.
+    // A new controller must supply its own complete press before dispatch.
+    await pads.bringToFront();
+    await pads.locator(".hero").focus();
+    await pads.evaluate(() => window.nativeKey("y"));
+    await pads.evaluate(() => window.nativeKey(null));
+    await readPad(null, null);
+    await readPad(2, "Medium");
+    await pads.evaluate(() => window.nativeKey(""));
+    assert.equal(await pads.evaluate(() => window.sent), undefined);
+    await pads.evaluate(() => window.nativeKey("y"));
+    assert.equal(await pads.evaluate(() => window.sent), undefined);
+    await pads.evaluate(() => window.nativeKey(""));
+    await pads.waitForFunction(() => window.sent?.op === "steam");
+    assert.equal(await pads.evaluate(() => window.sent.id), "game");
     await pads.close();
     await steam.addInitScript(steamFixture);
     await steam.goto(server.resolvedUrls.local[0]);

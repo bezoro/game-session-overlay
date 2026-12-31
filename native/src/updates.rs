@@ -201,6 +201,7 @@ pub async fn download_update(
 // file data, a local path, a replacement executable or arbitrary arguments.
 #[tauri::command]
 pub async fn install_update(window: WebviewWindow, token: u32, request: u32) -> Result<(), String> {
+    let handoff = focus::Handoff::capture();
     let owner = handle(&window) as usize;
     let task = tauri::async_runtime::spawn_blocking(move || {
         let (release, bytes) = with_job(token, request, |j| j.ready.take())?.ok_or(STALE)?;
@@ -237,9 +238,9 @@ pub async fn install_update(window: WebviewWindow, token: u32, request: u32) -> 
             Size: release.size,
             ..Default::default()
         };
-        focus::before_switch(token, owner)?;
+        handoff.before_switch(token, owner)?;
         with_job(token, request, |_| ())?;
-        if !desktop::owns_dispatch(token, owner) || !can_install() {
+        if !handoff.current() || !desktop::owns_dispatch(token, owner) || !can_install() {
             return Err(DISABLED.to_string());
         }
         manager

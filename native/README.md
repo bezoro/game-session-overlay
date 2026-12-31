@@ -71,7 +71,7 @@ This choice applies to every profile. A custom location takes precedence over ot
 
 ### Multiple controllers
 
-Guide is tracked independently per XInput slot. A fresh input from a neutral controller takes over navigation and battery reporting. Changing slots cancels pending button releases and pressure repeats. Disconnected slots are probed every 400 ms. A forwarded controller can report no usable charge data. The header then shows only the controller icon.
+Guide is tracked independently per XInput slot. A fresh input from a neutral controller takes over navigation and battery reporting. Changing slots cancels pending button releases and pressure repeats. A window switch requires 120 ms of continuous release across all connected controllers. If a controller disconnects during the switch, try again with the remaining controller or keyboard. The panel can stay open for the new command. Disconnected slots are probed every 400 ms. A forwarded controller can report no usable charge data. The header then shows only the controller icon.
 
 ### Choosing media
 

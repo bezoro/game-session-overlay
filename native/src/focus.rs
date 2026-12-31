@@ -9,18 +9,10 @@ use windows_sys::Win32::{
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicU32 = AtomicU32::new(0);
 
-static SESSION_PADS: AtomicU32 = AtomicU32::new(0);
+mod handoff;
+pub use handoff::{observe_pads, pause_polling, Handoff};
 
-pub fn start_session(opening_pad: Option<u32>) {
-    begin();
-    SESSION_PADS.store(opening_pad.map_or(0, |index| 1 << index), Ordering::Release);
-}
-
-pub fn observe_slot(index: u32) {
-    SESSION_PADS.fetch_or(1 << index, Ordering::AcqRel);
-}
-
-fn begin() {
+pub fn reset_navigation() {
     READY.store(0, Ordering::Release);
 }
 
@@ -254,7 +246,7 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
                             // The launcher already has input. Hide without handing off
                             // to a stale game window or waiting for its buttons.
                             log("launcher retained foreground: hiding panel");
-                            begin();
+                            reset_navigation();
                             desktop::invalidate();
                             PREV.lock().unwrap().take();
                             super::finish_hide(panel, false);
@@ -337,116 +329,6 @@ pub fn confirm(window: WebviewWindow, token: u32, web_focus: bool, from_pad: boo
     });
 }
 
-fn neutral(pad: XINPUT_GAMEPAD) -> bool {
-    pad.wButtons == 0
-        && pad.bLeftTrigger < 30
-        && pad.bRightTrigger < 30
-        && [pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY]
-            .into_iter()
-            .all(|v| v.unsigned_abs() < 12000)
-}
-
-// A destination can sample the release later than our XInput reader. Keep
-// focus through a continuous quiet interval, restarting it on renewed input.
-const QUIET: Duration = Duration::from_millis(120);
-
-#[derive(Default)]
-struct Release {
-    since: Option<Duration>,
-}
-impl Release {
-    fn sample(&mut self, elapsed: Duration, clear: bool) -> bool {
-        if !clear {
-            self.since = None;
-            return false;
-        }
-        elapsed.saturating_sub(*self.since.get_or_insert(elapsed)) >= QUIET
-    }
-}
-
-fn quiet_keyboard() -> bool {
-    // Include native button activation (Space) and the Steam shortcut (Y).
-    [VK_RETURN, VK_ESCAPE, VK_SPACE, VK_X, VK_Y]
-        .iter()
-        .all(|key| unsafe { GetAsyncKeyState(*key as i32) >= 0 })
-}
-
-fn sample_pads(
-    required: &mut u32,
-    mut read: impl FnMut(u32) -> Result<Option<XINPUT_GAMEPAD>, ()>,
-) -> Result<bool, ()> {
-    let mut quiet = true;
-    for index in 0..4 {
-        match read(index)? {
-            Some(pad) => {
-                *required |= 1 << index;
-                quiet &= neutral(pad);
-            }
-            None if *required & (1 << index) != 0 => return Err(()),
-            None => {}
-        }
-    }
-    Ok(quiet)
-}
-
-fn read_pad(index: u32) -> Result<Option<XINPUT_GAMEPAD>, ()> {
-    let mut state = XINPUT_STATE::default();
-    match unsafe { XInputGetState(index, &mut state) } {
-        0 => Ok(Some(state.Gamepad)),
-        windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED => Ok(None),
-        _ => Err(()),
-    }
-}
-
-#[test]
-fn disconnect_cannot_complete_a_handoff() {
-    let mut required = 0;
-    assert_eq!(sample_pads(&mut required, |_| Ok(None)), Ok(true));
-    assert_eq!(
-        sample_pads(
-            &mut required,
-            |i| Ok((i == 2).then(XINPUT_GAMEPAD::default))
-        ),
-        Ok(true)
-    );
-    assert_eq!(sample_pads(&mut required, |_| Ok(None)), Err(()));
-    assert_eq!(sample_pads(&mut required, |_| Err(())), Err(()));
-}
-
-// Workers only. Never launch or restore an application before this completes.
-fn wait_for_release(token: u32, owner: Option<usize>) -> bool {
-    let start = Instant::now();
-    let mut release = Release::default();
-    let mut required = SESSION_PADS.load(Ordering::Acquire);
-    while start.elapsed() < Duration::from_secs(3) {
-        if desktop::GENERATION.load(Ordering::Acquire) != token
-            || owner.is_some_and(|h| !focused(h as HWND))
-        {
-            return false;
-        }
-        let Ok(quiet) = sample_pads(&mut required, read_pad) else {
-            return false;
-        };
-        if release.sample(start.elapsed(), quiet_keyboard() && quiet) {
-            log(&format!(
-                "input neutral before handoff wait_ms={}",
-                start.elapsed().as_millis()
-            ));
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(8));
-    }
-    false
-}
-
-pub fn before_switch(token: u32, owner: usize) -> Result<(), String> {
-    if wait_for_release(token, Some(owner)) {
-        Ok(())
-    } else {
-        Err("Switch cancelled. Release the keys and controller buttons and try again.".into())
-    }
-}
-
 // Never wait on the dispatcher.
 pub fn dismiss(window: WebviewWindow) {
     dismiss_to(window, AfterHide::Return)
@@ -482,16 +364,18 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
     }
-    begin();
+    let mut handoff = Handoff::capture();
+    reset_navigation();
     desktop::invalidate();
     let token = desktop::GENERATION.load(Ordering::Acquire);
     std::thread::spawn(move || {
-        let released = wait_for_release(token, None);
+        let released = handoff.wait_for_release(token, None);
         let _ = window.clone().run_on_main_thread(move || {
             if desktop::GENERATION.load(Ordering::Acquire) == token {
+                let released = released && handoff.current();
                 if !released {
                     PREV.lock().unwrap().take();
-                    log("release timeout");
+                    log("input release cancelled or timed out");
                 }
                 let app = window.app_handle().clone();
                 super::finish_hide(window, released && matches!(action, AfterHide::Park));
@@ -502,12 +386,12 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
                     request.finish(token, released);
                 } else if let AfterHide::Type(text) = action {
                     if released {
-                        std::thread::spawn(move || text.deliver(token));
+                        std::thread::spawn(move || text.deliver(token, handoff));
                     }
                 } else if let AfterHide::Shortcut(id, binding) = action {
                     if released {
                         std::thread::spawn(move || {
-                            if let Err(e) = binding.deliver(id, token) {
+                            if let Err(e) = binding.deliver(id, token, handoff) {
                                 log(&e)
                             }
                         });
@@ -520,40 +404,11 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
 }
 
 #[test]
-fn requires_released_buttons_triggers_and_sticks() {
-    let mut pad = XINPUT_GAMEPAD::default();
-    assert!(neutral(pad));
-    pad.wButtons = 8192;
-    assert!(!neutral(pad));
-    pad.wButtons = 0;
-    pad.sThumbLX = i16::MIN;
-    assert!(!neutral(pad));
-    pad.sThumbLX = 0;
-    pad.bLeftTrigger = 180;
-    assert!(!neutral(pad));
-}
-
-#[test]
 fn foreground_alone_cannot_enable_navigation() {
     assert!(!confirmed(true, true, true));
     assert!(!confirmed(false, true, false));
     assert!(!confirmed(true, false, false));
     assert!(confirmed(true, true, false));
-}
-
-#[test]
-fn shortcut_handoff_requires_continuous_release() {
-    let mut release = Release::default();
-    for ms in [0, 16, 120, 500] {
-        assert!(!release.sample(Duration::from_millis(ms), false));
-    }
-    for ms in [510, 526, 600] {
-        assert!(!release.sample(Duration::from_millis(ms), true));
-    }
-    assert!(!release.sample(Duration::from_millis(610), false));
-    assert!(!release.sample(Duration::from_millis(620), true));
-    assert!(!release.sample(Duration::from_millis(739), true));
-    assert!(release.sample(Duration::from_millis(740), true));
 }
 
 #[test]

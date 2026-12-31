@@ -295,7 +295,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<u32>) {
     if focus::closing() {
         return;
     }
-    focus::start_session(opening_pad);
+    focus::reset_navigation();
     let from_pad = opening_pad.is_some();
     desktop::invalidate();
     let start = Instant::now();
@@ -774,6 +774,7 @@ fn controller(w: WebviewWindow) {
                 // Polling is paused. A hidden read must not remain pinned to
                 // a slot whose controller can disappear while shortcuts are off.
                 if connected.take().is_some() {
+                    focus::pause_polling();
                     ACTIVE_PAD.store(4, std::sync::atomic::Ordering::Release);
                 }
                 pads = Pads::default();
@@ -803,6 +804,14 @@ fn controller(w: WebviewWindow) {
                 let mut input = XINPUT_STATE::default();
                 (read(i as u32, &mut input) == 0).then_some(input.Gamepad)
             });
+            if pads
+                .slots
+                .iter()
+                .zip(&states)
+                .any(|(slot, state)| slot.connected != state.is_some())
+            {
+                focus::observe_pads(&states);
+            }
             let (found, guide_released, fresh) = pads.sample(now, &states, active);
             let gamepad = found.and_then(|i| states[i as usize]).unwrap_or_default();
             if connected != Some(found) {
@@ -873,11 +882,6 @@ fn controller(w: WebviewWindow) {
                 let _ = w.eval(format!("window.nativePressure({trigger})"));
             }
             let key = if armed { k } else { "" };
-            if active && (!key.is_empty() || next != 0 || down) {
-                if let Some(index) = found {
-                    focus::observe_slot(index);
-                }
-            }
             if key != last {
                 // Only a neutral sample from the same live pad counts as release.
                 if armed {
