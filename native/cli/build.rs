@@ -1,6 +1,8 @@
 use tauri_winres::{VersionInfo, WindowsResource};
 
 fn main() {
+    // Match the Tauri host. Clean Windows installs may have only the OS UCRT.
+    static_vcruntime::metabuild();
     println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
     let config: serde_json::Value =
         serde_json::from_str(&std::env::var("TAURI_CONFIG").unwrap_or_else(|_| "{}".to_owned()))
