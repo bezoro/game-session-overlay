@@ -60,13 +60,13 @@ fn startup_name() -> &'static str {
     }
 }
 const ARGS: &str = "--startup --guide";
-struct Apartment;
+pub(crate) struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
     }
 }
-fn apartment() -> Result<Apartment, String> {
+pub(crate) fn apartment() -> Result<Apartment, String> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .ok()

@@ -1364,6 +1364,41 @@ try {
     await access("return", "two");
     await steam.getByRole("button", {name: "Return to standard mode"}).click();
     await steam.waitForFunction(() => window.restartArgs?.id === null);
+    // A rejected return still leaves the manual action available, even when
+    // the automatic prompt has already been dismissed for this game.
+    await access("return", "two");
+    assert.equal(await steam.locator("dialog").isVisible(), false);
+    await steam.evaluate(() => {
+        delete window.restartArgs;
+        const api = window.__TAURI_INTERNALS__;
+        const previous = api.invoke;
+        api.invoke = (cmd, args) => {
+            if (cmd !== "change_access") return previous(cmd, args);
+            (window.standardRequests ??= []).push(args);
+            return new Promise((_resolve, reject) => {
+                window.rejectReturn = () => reject("Windows desktop unavailable.");
+            });
+        };
+    });
+    await steam.bringToFront();
+    await steam.getByRole("button", { name: "System", exact: true }).click();
+    const returnButton = steam.getByRole("button", { name: "Return to standard mode" });
+    await returnButton.focus();
+    await steam.evaluate(() => window.nativeKey("Enter"));
+    assert.equal(await steam.evaluate(() => window.standardRequests), undefined);
+    await steam.evaluate(() => window.nativeKey(""));
+    await steam.waitForFunction(() => window.standardRequests?.length === 1);
+    assert.equal(await returnButton.isDisabled(), true);
+    assert.deepEqual(await steam.evaluate(() => window.standardRequests), [
+        { id: null, token: await steam.evaluate(() => window.opening) },
+    ]);
+    await steam.evaluate(() => window.rejectReturn());
+    await steam.getByText("Windows desktop unavailable.", { exact: true }).waitFor();
+    assert.equal(await returnButton.isEnabled(), true);
+    await returnButton.click();
+    await steam.waitForFunction(() => window.standardRequests.length === 2);
+    await steam.evaluate(() => window.rejectReturn());
+    await steam.getByRole("button", { name: "Session", exact: true }).click();
     // Waiting for the documents directory must not trap the controller or
     // reopen a cancelled file picker when an older read finishes.
     await steam.evaluate(() => {

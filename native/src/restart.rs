@@ -1,6 +1,7 @@
 //! Consent-based host replacement. Each side owns its own event. The other
 //! side only observes it, including when crossing the integrity boundary.
 //! No action or command line supplied by the WebView is forwarded.
+mod standard;
 use super::*;
 use game_session_overlay::targets;
 use std::os::windows::{
@@ -10,7 +11,7 @@ use std::os::windows::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    Security::{GetTokenInformation, TokenLinkedToken, TOKEN_LINKED_TOKEN, TOKEN_QUERY},
+    Security::{GetTokenInformation, TOKEN_QUERY},
     System::Threading::*,
     UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
 };
@@ -104,6 +105,16 @@ impl Request {
             })
     }
 
+    // RunAs returns a process handle. Desktop automation does not. In both
+    // directions the request has its own nonce and account-scoped grant.
+    fn ready_signal(&self, pid: u32) -> Vec<u16> {
+        if self.admin {
+            event_name(&self.nonce, "ready", pid)
+        } else {
+            event_name(&self.nonce, "standard-ready", 0)
+        }
+    }
+
     fn parameters(&self) -> String {
         let mode = if self.admin { "admin" } else { "standard" };
         let target = self.target.as_deref().unwrap_or("-");
@@ -121,13 +132,20 @@ impl Request {
 // A credential prompt can select a different Windows account. Derive the
 // rendezvous namespace independently on each side so that cannot complete.
 fn account() -> Result<String, String> {
+    account_of(&query_token(unsafe { GetCurrentProcess() })?)
+}
+
+fn query_token(process: HANDLE) -> Result<OwnedHandle, String> {
+    let mut raw = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
+        return Err("Cannot read Windows identity.".into());
+    }
+    own(raw)
+}
+
+fn account_of(token: &OwnedHandle) -> Result<String, String> {
     use windows_sys::Win32::Security::{GetLengthSid, TokenUser, TOKEN_USER};
     unsafe {
-        let mut raw = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
-            return Err("Cannot read Windows identity.".into());
-        }
-        let token = own(raw)?;
         let mut data = [0usize; 64];
         let mut written = 0;
         if GetTokenInformation(
@@ -184,14 +202,13 @@ pub fn accept() -> bool {
 // A ready signal alone never authorizes an input listener. The replacement
 // must observe its own account's grant and then acquire the singleton above.
 fn wait_for_grant(req: &Request, timeout_ms: u32) -> bool {
-    let id = std::process::id();
-    let Ok(ready) = create(&event_name(&req.nonce, "ready", id)) else {
-        return false;
-    };
     let Ok(user) = account() else { return false };
     let name = event_name(&req.nonce, &user, 0);
     let Ok(grant) = own(unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) })
     else {
+        return false;
+    };
+    let Ok(ready) = create(&req.ready_signal(std::process::id())) else {
         return false;
     };
     if !req.valid() || unsafe { SetEvent(ready.as_raw_handle()) } == 0 {
@@ -200,69 +217,66 @@ fn wait_for_grant(req: &Request, timeout_ms: u32) -> bool {
     unsafe { WaitForSingleObject(grant.as_raw_handle(), timeout_ms) == WAIT_OBJECT_0 }
 }
 
-fn launch(req: &Request) -> Result<OwnedHandle, String> {
-    let path = env::current_exe().map_err(|e| e.to_string())?;
-    let image: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let mut args: Vec<u16> = req.parameters().encode_utf16().chain([0]).collect();
-    unsafe {
-        if req.admin {
-            let mut call = SHELLEXECUTEINFOW {
-                cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
-                fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-                lpVerb: windows_sys::w!("runas"),
-                lpFile: image.as_ptr(),
-                lpParameters: args.as_ptr(),
-                nShow: SW_SHOWNORMAL,
-                ..Default::default()
-            };
-            if ShellExecuteExW(&mut call) == 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            return own(call.hProcess);
+struct Replacement {
+    // RunAs supplies a process handle for early failure detection. The
+    // desktop shell only confirms that it received the launch request.
+    process: Option<OwnedHandle>,
+    ready: Vec<u16>,
+}
+
+impl Replacement {
+    fn start(req: &Request, valid: impl Fn() -> bool) -> Result<Self, String> {
+        if !req.admin {
+            standard::launch(&req.parameters(), valid)?;
+            return Ok(Self {
+                process: None,
+                ready: req.ready_signal(0),
+            });
         }
-        // Use only our own UAC-linked token. The child independently verifies
-        // it really is standard before it advertises readiness.
-        let mut raw = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
-            return Err("Cannot read current privileges.".into());
-        }
-        let token = own(raw)?;
-        let mut link = TOKEN_LINKED_TOKEN::default();
-        let mut len = 0;
-        if GetTokenInformation(
-            token.as_raw_handle(),
-            TokenLinkedToken,
-            (&mut link as *mut TOKEN_LINKED_TOKEN).cast(),
-            size_of::<TOKEN_LINKED_TOKEN>() as _,
-            &mut len,
-        ) == 0
-        {
-            return Err("No standard Windows session is available.".into());
-        }
-        let limited = own(link.LinkedToken)?;
-        let mut command: Vec<u16> = "\"overlay.exe\" ".encode_utf16().collect();
-        command.append(&mut args);
-        let si = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as _,
+        let path = env::current_exe().map_err(|e| e.to_string())?;
+        let image: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let args: Vec<u16> = req.parameters().encode_utf16().chain([0]).collect();
+        let mut call = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as _,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: windows_sys::w!("runas"),
+            lpFile: image.as_ptr(),
+            lpParameters: args.as_ptr(),
+            nShow: SW_SHOWNORMAL,
             ..Default::default()
         };
-        let mut pi = PROCESS_INFORMATION::default();
-        if CreateProcessWithTokenW(
-            limited.as_raw_handle(),
-            0,
-            image.as_ptr(),
-            command.as_mut_ptr(),
-            0,
-            null_mut(),
-            null_mut(),
-            &si,
-            &mut pi,
-        ) == 0
-        {
+        if !valid() {
+            return Err("Session changed.".into());
+        }
+        if unsafe { ShellExecuteExW(&mut call) } == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        drop(own(pi.hThread));
-        own(pi.hProcess)
+        let process = own(call.hProcess)?;
+        let pid = unsafe { GetProcessId(process.as_raw_handle()) };
+        if pid == 0 {
+            return Err("Cannot identify replacement overlay.".into());
+        }
+        Ok(Self {
+            process: Some(process),
+            ready: req.ready_signal(pid),
+        })
+    }
+
+    fn wait_for_ready(&self, valid: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while valid() && start.elapsed() < Duration::from_secs(15) {
+            if let Some(child) = &self.process {
+                if unsafe { WaitForSingleObject(child.as_raw_handle(), 50) } != WAIT_TIMEOUT {
+                    return false;
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if signalled(&self.ready) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -307,29 +321,24 @@ fn transfer(
     if !req.valid() || !valid() || !focus::accepts_input(owner) {
         return Err("Game or display changed.".into());
     }
-    let child = launch(&req)?;
-    let pid = unsafe { GetProcessId(child.as_raw_handle()) };
-    if pid == 0 {
-        return Err("Cannot identify replacement overlay.".into());
+    log(if admin {
+        "restart requesting administrator"
+    } else {
+        "restart requesting standard desktop"
+    });
+    let child = Replacement::start(&req, || {
+        valid() && focus::accepts_input(owner) && req.valid()
+    })?;
+    log("restart waiting for replacement");
+    if !child.wait_for_ready(valid) || !req.valid() || !valid() {
+        return Err("Restart cancelled. This overlay is still running.".into());
     }
-    let ready = event_name(&req.nonce, "ready", pid);
-    let start = Instant::now();
-    while valid() && start.elapsed() < Duration::from_secs(15) {
-        if unsafe { WaitForSingleObject(child.as_raw_handle(), 50) } != WAIT_TIMEOUT {
-            break;
-        }
-        if signalled(&ready) {
-            if !req.valid() || !valid() {
-                break;
-            }
-            if unsafe { SetEvent(grant.as_raw_handle()) } == 0 {
-                break;
-            }
-            window.app_handle().exit(0);
-            return Ok(());
-        }
+    if unsafe { SetEvent(grant.as_raw_handle()) } == 0 {
+        return Err("Could not confirm restart. This overlay is still running.".into());
     }
-    Err("Restart cancelled. This overlay is still running.".into())
+    log("restart granted");
+    window.app_handle().exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -342,15 +351,25 @@ pub async fn change_access(
         return Err("Restart already pending.".into());
     }
     let handoff = focus::Handoff::capture();
-    tauri::async_runtime::spawn_blocking(move || {
+    // Explorer desktop automation needs a dedicated STA. A runtime worker
+    // can already be initialized for a different COM apartment.
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let worker = std::thread::Builder::new().spawn(move || {
         let result = transfer(window, token, id, handoff);
-        if result.is_err() {
-            BUSY.store(false, Ordering::Release);
-        }
-        result
-    })
-    .await
-    .map_err(|_| "Restart worker stopped.".to_string())?
+        let _ = tx.blocking_send(result);
+    });
+    let result = if worker.is_ok() {
+        rx.recv()
+            .await
+            .unwrap_or_else(|| Err("Restart worker stopped.".into()))
+    } else {
+        Err("Restart worker unavailable.".into())
+    };
+    if result.is_err() {
+        log("access change cancelled or failed");
+        BUSY.store(false, Ordering::Release);
+    }
+    result
 }
 
 #[test]
@@ -422,7 +441,7 @@ fn restart_requires_a_live_grant_across_processes() {
             command.env("GSO_TEST_GRANT", "1");
         }
         let mut child = command.spawn().unwrap();
-        let ready = event_name(&nonce, "ready", child.id());
+        let ready = event_name(&nonce, "standard-ready", 0);
         let start = Instant::now();
         while !signalled(&ready) {
             assert!(

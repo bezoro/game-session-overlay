@@ -136,6 +136,14 @@ Open System → Appearance → Library. Export theme saves the current draft in 
 
 The [hidden WebView2 check](src/webview_check.rs) runs with the [gallery check](#screenshots) and during isolated Windows verification. It writes a draft to a temporary Documents folder through the native theme commands, reimports it, applies it to the active profile and cancels a duplicate. It checks stale export refusal and a broken file. Only the test host simulates ownership of the keyboard. It does not use personal theme files or take focus from another window.
 
+### Administrator access
+
+Use **Window options → Restart as administrator** when a game requires it. Approve the Windows prompt for the same account. Choose **System → Return to standard mode** at any time, or accept the prompt after the last elevated game closes. Neither choice changes Start with Windows or replays a previous game action.
+
+Returning uses the [interactive Explorer desktop](https://devblogs.microsoft.com/oldnewthing/20131118-00/?p=2643/) to open this executable with normal permissions. The current overlay stays active until the replacement has checked its account, privileges and display and loaded the interface. If Explorer is unavailable, exit the overlay with **Ctrl+Alt+F11** and open its usual shortcut from the desktop.
+
+On a desktop with Explorer running, run `cargo test --locked --bin game-session-overlay -- --ignored --exact restart::standard::desktop_starts_a_standard_process --nocapture` to verify the launch and acknowledgement with two test processes. It requests no elevation, never takes the Guide listener and runs without a game. Testing an actual privilege change requires an elevated parent.
+
 ### Windows integration
 
 Left-click the tray icon to show or hide the panel. Right-click for the same toggle and Exit. **System → Preferences → Start with Windows** controls a per-user shortcut in the Windows Startup folder. The portable host uses **Game Session Overlay - Preview.lnk** and the installed host uses **Game Session Overlay.lnk**. Both start hidden with `--startup --guide` and honor your controller preference.
