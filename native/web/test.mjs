@@ -602,6 +602,7 @@ try {
         const original = api.invoke;
         window.focusAttempts = [];
         window.focusReports = [];
+        window.layoutTokens = [];
         document.hasFocus = () => window.documentFocused;
         api.invoke = async (cmd, args) => {
             if (cmd === "focus_panel_content") {
@@ -609,6 +610,7 @@ try {
                 if (args.token === 51) window.documentFocused = true;
                 return;
             }
+            if (cmd === "set_side") window.layoutTokens.push(args.token);
             if (cmd === "frame") window.focusReports.push(args);
             return original(cmd, args);
         };
@@ -616,6 +618,7 @@ try {
         return window.nativeShow(51, true);
     });
     await titlePage.waitForFunction(() => window.focusReports.length === 1);
+    assert.equal(await titlePage.evaluate(() => window.layoutTokens.at(-1)), 51);
     await titlePage.evaluate(() => {
         window.documentFocused = false;
         return window.nativeShow(52, true);

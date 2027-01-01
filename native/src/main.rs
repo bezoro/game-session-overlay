@@ -50,6 +50,9 @@ struct OpeningPad {
     connection: focus::Handoff,
 }
 struct Opening {
+    // Windows can move the HWND again during show/DPI changes. The first
+    // profile layout must use the selected display until the frame arrives.
+    monitor: usize,
     start: Instant,
     pad: Option<OpeningPad>,
 }
@@ -293,6 +296,17 @@ fn exercise_hidden_panel() -> std::collections::BTreeSet<u32> {
             scales.insert(dpi);
             eprintln!("width={} dpi={}", r.right - r.left, dpi);
         }
+        // Reproduce a late OS move between initial placement and profile layout.
+        if screens.len() > 1 {
+            let selected = MonitorFromRect(&screens[0], MONITOR_DEFAULTTONULL);
+            for right in [false, true] {
+                place_panel(h, screens[1], false).unwrap();
+                assert_ne!(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), selected);
+                desktop::place_profile(h, Some(selected as usize), right).unwrap();
+                assert_eq!(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), selected);
+                assert_eq!(IsWindowVisible(h), 0);
+            }
+        }
         DestroyWindow(h);
         SetThreadDpiAwarenessContext(old);
         scales
@@ -315,6 +329,7 @@ fn open(
     log(&format!("opening={generation} source={source}"));
     let start = Instant::now();
     let h = handle(w);
+    let opening_monitor;
     unsafe {
         let foreground = GetForegroundWindow();
         // UAC or the outgoing host can own the foreground during a restart.
@@ -357,10 +372,17 @@ fn open(
             }
             _ => MonitorFromWindow(foreground, MONITOR_DEFAULTTOPRIMARY),
         };
-        if GetMonitorInfoW(monitor, &mut mi) == 0 && GetMonitorInfoW(primary(), &mut mi) == 0 {
-            log("monitor unavailable");
-            return;
-        }
+        let selected = if GetMonitorInfoW(monitor, &mut mi) != 0 {
+            monitor
+        } else {
+            let fallback = primary();
+            if GetMonitorInfoW(fallback, &mut mi) == 0 {
+                log("monitor unavailable");
+                return;
+            }
+            fallback
+        };
+        opening_monitor = selected as usize;
         let r = mi.rcMonitor;
         log(&format!(
             "monitor={},{} {}x{}",
@@ -384,6 +406,7 @@ fn open(
         log("window focus request failed");
     }
     *OPEN.lock().unwrap() = Some(Opening {
+        monitor: opening_monitor,
         start,
         pad: opening_pad,
     });
@@ -506,7 +529,7 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
     if token != desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
-    if let Some(Opening { start: t, pad }) = OPEN.lock().unwrap().take() {
+    if let Some(Opening { start: t, pad, .. }) = OPEN.lock().unwrap().take() {
         focus::confirm(window.clone(), token, web_focus, pad);
         log(&format!(
             "frame_ms={} focused={} web_focus={}",

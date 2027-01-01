@@ -162,7 +162,7 @@ pub fn viewer_bounds(
         return Err("Session changed.".into());
     }
     if !expanded {
-        return desktop::set_side(window, right);
+        return desktop::set_side(window, token, right);
     }
     let r = bounds(unsafe { MonitorFromWindow(panel, MONITOR_DEFAULTTONULL) } as usize)?;
     let ok = unsafe {

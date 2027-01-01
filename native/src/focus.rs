@@ -170,8 +170,49 @@ fn switching_windows() -> bool {
     .any(|key| unsafe { GetAsyncKeyState(*key as i32) < 0 })
 }
 
+// Recovering a split input queue suspends navigation. Only that launcher
+// may trigger a refocus while input is suspended, even after a long session.
+#[derive(Clone, Copy)]
+struct LauncherWatch {
+    deadline: Instant,
+    target: Option<Identity>,
+}
+
+impl LauncherWatch {
+    fn permits(self, target: Identity) -> bool {
+        Instant::now() < self.deadline && self.target.is_none_or(|id| id == target)
+    }
+}
+
+fn active_watch(
+    opening: Option<LauncherWatch>,
+    repair: Option<LauncherWatch>,
+    navigation_ready: bool,
+) -> Option<LauncherWatch> {
+    if navigation_ready {
+        opening
+    } else {
+        repair
+    }
+}
+
+#[test]
+fn late_queue_repair_can_refocus_while_navigation_is_suspended() {
+    let expired = None;
+    let repair = Some(LauncherWatch {
+        deadline: Instant::now() + REPAIR_WINDOW,
+        target: None,
+    });
+    assert!(active_watch(expired, repair, false).is_some());
+    assert!(active_watch(expired, repair, true).is_none());
+    assert!(active_watch(repair, None, false).is_none());
+}
+
+const OPENING_WATCH: Duration = Duration::from_secs(6);
+const REPAIR_WINDOW: Duration = Duration::from_millis(600);
+
 fn can_retry(from_pad: bool, switching: bool, age: Duration) -> bool {
-    from_pad && !switching && age < Duration::from_secs(6)
+    from_pad && !switching && age < OPENING_WATCH
 }
 
 #[test]
@@ -237,11 +278,16 @@ pub fn confirm(
                 .collect()
         };
         let start = Instant::now();
+        let opening = LauncherWatch {
+            deadline: start + OPENING_WATCH,
+            target: None,
+        };
         let mut retry = from_pad;
         let mut attempted: Option<Instant> = None;
         let mut attempts = 0;
         let mut ready = false;
         let mut repaired = Vec::new();
+        let mut repair = None;
         while current() && attempts < 30 {
             let native = focused(our);
             // Windows and the document can disagree in either direction,
@@ -257,20 +303,31 @@ pub fn confirm(
                 log("launcher watch ended: window switch or deadline");
                 retry = false;
             }
-            let foreground = if retry && !native {
+            if repair.is_some() && switching_windows() {
+                repair = None;
+            }
+            let watch = active_watch(retry.then_some(opening), repair, ready);
+            let foreground = if watch.is_some() && !native {
                 unsafe { GetForegroundWindow() as usize }
             } else {
                 0
             };
             let action = launcher_action(attempted.map(|t| t.elapsed()));
-            if ready && foreground != 0 && foreground != h && action != LauncherAction::Wait {
+            if let Some(watch) = watch
+                .filter(|_| foreground != 0 && foreground != h && action != LauncherAction::Wait)
+            {
                 if let Some(target) =
                     observe(foreground).filter(|t| fullscreen_launcher(&t.process, &t.title))
                 {
+                    if !watch.permits(target.identity) {
+                        log("launcher changed or recovery expired");
+                        break;
+                    }
                     if action == LauncherAction::Refocus {
                         attempted = Some(Instant::now());
                     } else {
                         retry = false;
+                        repair = None;
                     }
                     let panel = window.clone();
                     let _ = window.run_on_main_thread(move || {
@@ -281,7 +338,8 @@ pub fn confirm(
                                     && fullscreen_launcher(&t.process, &t.title)
                             })
                             || unsafe { GetForegroundWindow() as usize != foreground }
-                            || !can_retry(from_pad, switching_windows(), start.elapsed())
+                            || switching_windows()
+                            || !watch.permits(target.identity)
                         {
                             return;
                         }
@@ -301,6 +359,7 @@ pub fn confirm(
                 } else {
                     log("launcher watch ended: other foreground window");
                     retry = false;
+                    repair = None;
                 }
             }
             let conflict = if native {
@@ -337,6 +396,7 @@ pub fn confirm(
                     return;
                 }
                 opening_pad = None;
+                repair = None;
                 READY.store(token, Ordering::Release);
                 log("focus confirmed: native, webview and previous window");
                 if from_pad {
@@ -357,6 +417,12 @@ pub fn confirm(
                     } else {
                         "recovering background launcher queue"
                     });
+                    if from_pad && !switching_windows() {
+                        repair = Some(LauncherWatch {
+                            deadline: Instant::now() + REPAIR_WINDOW,
+                            target: Some(id),
+                        });
+                    }
                     release_launcher(id, h, token);
                 }
             }

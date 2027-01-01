@@ -320,10 +320,10 @@
             invoke("guide_display", {
                 placement: placementValue(),
             }).catch(notify);
-        if (native)
-            invoke("set_side", { right: profile.side === "Right" }).catch(
-                notify,
-            );
+        if (native && !hidden) void applyPanelSide(openingToken).catch(notify);
+    }
+    function applyPanelSide(token: number) {
+        return invoke("set_side", { token, right: profile.side === "Right" });
     }
     let profileName = $state("");
     let quick = $derived(profile.quick ?? shortcuts.slice(0, 2));
@@ -873,7 +873,7 @@
             storeSelection(name);
             stored = name;
             await invoke("guide_display", { placement: placementValue() });
-            if (!hidden) await invoke("set_side", { right: profile.side === "Right" });
+            if (!hidden && opening === epoch) await applyPanelSide(openingToken);
         } catch (error) {
             stored = null;
             if (!hidden) notify(error);
@@ -910,9 +910,7 @@
         } else {
             await refresh();
             if (opening !== epoch) return;
-            await invoke("set_side", { right: profile.side === "Right" }).catch(
-                notify,
-            );
+            await applyPanelSide(token).catch(notify);
         }
         if (opening !== epoch) return;
         if (!popup.open) await focusFirst();

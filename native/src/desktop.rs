@@ -299,14 +299,30 @@ pub async fn act(
     Ok(())
 }
 #[tauri::command]
-pub fn set_side(window: WebviewWindow, right: bool) -> Result<(), String> {
-    let h = handle(&window);
+pub fn set_side(window: WebviewWindow, token: u32, right: bool) -> Result<(), String> {
+    if GENERATION.load(Ordering::Acquire) != token || focus::closing() {
+        return Ok(());
+    }
+    let monitor = OPEN.lock().unwrap().as_ref().map(|opening| opening.monitor);
+    place_profile(handle(&window), monitor, right)
+}
+
+pub(super) fn place_profile(
+    h: HWND,
+    opening_monitor: Option<usize>,
+    right: bool,
+) -> Result<(), String> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as _,
         ..Default::default()
     };
     unsafe {
-        if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+        let current = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let selected = opening_monitor.map_or(current, |id| id as HMONITOR);
+        if selected != current {
+            log("restoring selected display after window move");
+        }
+        if GetMonitorInfoW(selected, &mut info) == 0 && GetMonitorInfoW(current, &mut info) == 0 {
             return Err("Monitor unavailable".into());
         }
     }
