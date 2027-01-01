@@ -5,34 +5,113 @@ pub(super) enum SessionShortcut {
     GameBar,
 }
 
+// A foreground window can still be restoring its input queue and renderer.
+// Steam exposes no ready signal here. Use the interval validated with a
+// resuming game, cancel on interruption, and never repeat a toggle.
+const STEAM_SETTLE: Duration = Duration::from_secs(1);
+const FOCUS_TIMEOUT: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+struct ShortcutFocus {
+    since: Option<Duration>,
+}
+
+impl ShortcutFocus {
+    fn ready(
+        &mut self,
+        elapsed: Duration,
+        focused: bool,
+        settle: Duration,
+    ) -> Result<bool, &'static str> {
+        if elapsed > FOCUS_TIMEOUT + settle || (self.since.is_none() && elapsed > FOCUS_TIMEOUT) {
+            return Err("Shortcut focus timed out.");
+        }
+        if !focused {
+            return if self.since.is_some() {
+                Err("Shortcut target lost keyboard focus.")
+            } else {
+                Ok(false)
+            };
+        }
+        Ok(elapsed.saturating_sub(*self.since.get_or_insert(elapsed)) >= settle)
+    }
+}
+
 impl SessionShortcut {
-    // Run on a worker after release and hide. Never retry a toggle.
+    // Called once on a worker after controller release and panel hide.
     pub(super) fn deliver(
         self,
         id: Identity,
         token: u32,
         handoff: focus::Handoff,
     ) -> Result<(), String> {
-        let active = || {
-            desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
-                && id.current()
-                && unsafe { GetForegroundWindow() as usize == id.handle() }
+        let target = id.handle() as *mut _;
+        let steam = matches!(self, Self::Steam(_));
+        let settle = if steam { STEAM_SETTLE } else { Duration::ZERO };
+        let focused = || {
+            if steam {
+                focus::focused(target)
+            } else {
+                unsafe { GetForegroundWindow() == target }
+            }
         };
-        for _ in 0..30 {
-            if active() {
+        let current = || {
+            desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) == token
+                && handoff.still_released()
+        };
+        let start = Instant::now();
+        let mut wait = ShortcutFocus::default();
+        loop {
+            if !current() {
+                return Err("Shortcut cancelled: session or controller input changed.".into());
+            }
+            let foreground = unsafe { GetForegroundWindow() };
+            if foreground != target
+                && !foreground.is_null()
+                && pid(foreground) != std::process::id()
+            {
+                return Err("Shortcut cancelled: another window took focus.".into());
+            }
+            if wait.ready(start.elapsed(), focused(), settle)? {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if !active() {
-            return Err("Session window did not receive focus.".into());
-        }
-        let ready = || handoff.still_released() && active();
+        let active = || current() && id.current() && focused();
         match self {
-            Self::Steam(binding) => steam::request(id, binding, ready),
-            Self::GameBar => send(&[VK_LWIN, VK_G], ready),
+            Self::Steam(binding) => steam::request(id, binding, active),
+            Self::GameBar => send(&[VK_LWIN, VK_G], active),
         }
     }
+}
+
+#[test]
+fn steam_waits_from_keyboard_focus_not_panel_hide() {
+    let mut wait = ShortcutFocus::default();
+    let mut sample = |ms, focused| wait.ready(Duration::from_millis(ms), focused, STEAM_SETTLE);
+    assert_eq!(sample(0, false), Ok(false));
+    assert_eq!(sample(200, true), Ok(false));
+    assert_eq!(sample(1199, true), Ok(false));
+    assert_eq!(sample(1200, true), Ok(true));
+}
+
+#[test]
+fn shortcut_cancels_on_focus_loss_or_timeout() {
+    let mut wait = ShortcutFocus::default();
+    assert_eq!(wait.ready(Duration::ZERO, true, STEAM_SETTLE), Ok(false));
+    assert!(wait.ready(STEAM_SETTLE, false, STEAM_SETTLE).is_err());
+    let late = FOCUS_TIMEOUT + Duration::from_millis(1);
+    assert!(ShortcutFocus::default()
+        .ready(late, true, STEAM_SETTLE)
+        .is_err());
+    assert!(wait.ready(late + STEAM_SETTLE, true, STEAM_SETTLE).is_err());
+}
+
+#[test]
+fn game_bar_needs_no_settling_interval() {
+    let mut wait = ShortcutFocus::default();
+    assert_eq!(wait.ready(Duration::ZERO, false, Duration::ZERO), Ok(false));
+    assert_eq!(wait.ready(FOCUS_TIMEOUT, true, Duration::ZERO), Ok(true));
 }
 
 fn key(vk: u16, flags: u32) -> INPUT {
