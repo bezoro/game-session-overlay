@@ -130,13 +130,16 @@ impl Handoff {
         let start = Instant::now();
         let mut release = Release::default();
         while start.elapsed() < Duration::from_secs(3) {
-            if !self.current()
-                || desktop::GENERATION.load(Ordering::Acquire) != token
-                || owner.is_some_and(|h| !focused(h as HWND))
-            {
+            if !self.current() || desktop::GENERATION.load(Ordering::Acquire) != token {
+                log("handoff cancelled: controller connection or session changed");
+                return false;
+            }
+            if owner.is_some_and(|h| !focused(h as HWND)) {
+                log("handoff cancelled: input owner lost focus");
                 return false;
             }
             let Ok(quiet) = sample_pads(&mut self.slots, read_pad) else {
+                log("handoff cancelled: controller unavailable");
                 return false;
             };
             if release.sample(start.elapsed(), quiet_keyboard() && quiet) {
@@ -148,6 +151,7 @@ impl Handoff {
             }
             std::thread::sleep(Duration::from_millis(8));
         }
+        log("handoff timed out waiting for neutral input");
         false
     }
 

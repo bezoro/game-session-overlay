@@ -411,7 +411,7 @@ fn dispatch(host: &'static Host, id: &str) {
         Action::Show => {
             if book.claim(id) {
                 drop(book);
-                open(&host.window, Destination::Foreground, None);
+                open(&host.window, Destination::Foreground, "automation", None);
             }
         }
         Action::Hide | Action::SelectProfile { .. } => {
@@ -463,7 +463,7 @@ pub fn automation_claim(id: String, busy: bool, panel: Panel) -> Option<(String,
     }
     drop(book);
     if profile.is_none() {
-        focus::dismiss(host.window.clone());
+        focus::dismiss(host.window.clone(), "automation");
     }
     profile
 }

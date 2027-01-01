@@ -1,7 +1,8 @@
-//! Opt-in session diagnostics. Neither the Guide thread nor the UI opens
-//! files. Only fixed event names and anonymous timing / state data belong here.
+//! The last 128 anonymous events live only in this process. File output is
+//! opt-in and runs on a worker. Never include titles, paths, text or raw input.
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     fs::OpenOptions,
     io::{self, Read, Seek, SeekFrom, Write},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -9,7 +10,7 @@ use std::{
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
         mpsc::{self, SyncSender},
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -17,11 +18,48 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
 };
+use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetSystemTime};
 
 const MAX_BYTES: u64 = 1024 * 1024;
 const CAPACITY: usize = 128;
 const HEADER: &[u8] = b"0 Game Session Overlay diagnostics\n";
 static SESSION: OnceLock<Recorder> = OnceLock::new();
+static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+// Stamp when observed, before an optional write can be queued. Keep a single
+// sanitized line per event, including when the last character spans bytes.
+fn entry(event: &str) -> String {
+    let mut time = SYSTEMTIME::default();
+    unsafe { GetSystemTime(&mut time) };
+    let text = event[..event.floor_char_boundary(448)].replace(['\n', '\r', '\0'], " ");
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z {text}",
+        time.wYear,
+        time.wMonth,
+        time.wDay,
+        time.wHour,
+        time.wMinute,
+        time.wSecond,
+        time.wMilliseconds
+    )
+}
+
+fn remember(recent: &mut VecDeque<String>, line: String) {
+    if recent.len() == CAPACITY {
+        recent.pop_front();
+    }
+    recent.push_back(line);
+}
+
+// Only the focused, current panel can request this copy. Never read an
+// existing log, which can include other sessions or unrelated file contents.
+#[tauri::command]
+pub fn recent_diagnostics(window: tauri::WebviewWindow, token: u32) -> Result<Vec<String>, String> {
+    if !super::desktop::owns_dispatch(token, super::handle(&window) as usize) {
+        return Err("Session changed.".into());
+    }
+    Ok(RECENT.lock().unwrap().iter().cloned().collect())
+}
 
 #[derive(Default)]
 struct Counters {
@@ -82,8 +120,7 @@ impl Recorder {
         }
     }
 
-    fn record(&self, event: &str) {
-        let text = event[..event.floor_char_boundary(512)].replace(['\n', '\r', '\0'], " ");
+    fn record(&self, text: &str) {
         let line = format!("{} {text}\n", self.start.elapsed().as_millis());
         if self.tx.try_send(Event::Line(line)).is_err() {
             self.counters.dropped.fetch_add(1, Relaxed);
@@ -106,9 +143,11 @@ pub fn start() {
 }
 
 pub fn log(event: &str) {
+    let line = entry(event);
     if let Some(recorder) = SESSION.get() {
-        recorder.record(event);
+        recorder.record(&line);
     }
+    remember(&mut RECENT.lock().unwrap(), line);
 }
 
 pub fn health() -> Health {
@@ -210,6 +249,35 @@ mod tests {
     }
 
     #[test]
+    fn timeline_retains_only_the_latest_events_in_capture_order() {
+        let mut recent = VecDeque::new();
+        for index in 0..CAPACITY + 9 {
+            remember(&mut recent, entry(&format!("observation {index}")));
+        }
+        assert_eq!(recent.len(), 128);
+        assert!(recent.front().unwrap().ends_with(" observation 9"));
+        assert!(recent.back().unwrap().ends_with(" observation 136"));
+    }
+
+    #[test]
+    fn events_have_a_utc_timestamp_and_one_bounded_utf8_line() {
+        let line = entry(&format!("a\nb\r\0{}", "🎮".repeat(200)));
+        assert!(line.len() <= 25 + 448);
+        assert_eq!(&line[23..30], "Z a b  ");
+        for (index, separator) in [
+            (4, '-'),
+            (7, '-'),
+            (10, 'T'),
+            (13, ':'),
+            (16, ':'),
+            (19, '.'),
+        ] {
+            assert_eq!(line.as_bytes()[index], separator as u8);
+        }
+        assert!(!line.contains(['\n', '\r', '\0']));
+    }
+
+    #[test]
     fn locked_file_does_not_block_input_and_the_next_write_recovers() {
         let path = temporary();
         let lock = OpenOptions::new()
@@ -224,7 +292,7 @@ mod tests {
         assert_eq!(log.counters.failures.load(Relaxed), 1);
         drop(lock);
         log.record("starting");
-        log.record(&format!("ready\r\nextra\0{}", "🎮".repeat(200)));
+        log.record(&entry(&format!("ready\r\nextra\0{}", "🎮".repeat(200))));
         assert!(log.drain());
         let content = fs::read_to_string(&path).unwrap();
         assert_eq!(content.lines().count(), 3);

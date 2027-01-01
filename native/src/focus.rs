@@ -342,7 +342,7 @@ pub fn confirm(
             ));
             let _ = window.clone().run_on_main_thread(move || {
                 if desktop::GENERATION.load(Ordering::Acquire) == token {
-                    super::conceal(window)
+                    dismiss(window, "focus not confirmed")
                 }
             });
         }
@@ -350,8 +350,8 @@ pub fn confirm(
 }
 
 // Never wait on the dispatcher.
-pub fn dismiss(window: WebviewWindow) {
-    dismiss_to(window, AfterHide::Return)
+pub fn dismiss(window: WebviewWindow, reason: &'static str) {
+    dismiss_to(window, AfterHide::Return(reason))
 }
 pub fn dismiss_with_shortcut(
     window: WebviewWindow,
@@ -375,7 +375,7 @@ pub fn dismiss_and_park(window: WebviewWindow) {
 enum AfterHide {
     Park,
     Type(shortcuts::Composition),
-    Return,
+    Return(&'static str),
     Shortcut(Identity, shortcuts::SessionShortcut),
     Exit,
     Capture(captures::Request),
@@ -384,6 +384,19 @@ fn dismiss_to(window: WebviewWindow, action: AfterHide) {
     if CLOSING.swap(true, Ordering::AcqRel) {
         return;
     }
+    let reason = match &action {
+        AfterHide::Return(reason) => *reason,
+        AfterHide::Park => "park cursor",
+        AfterHide::Type(_) => "on-screen keyboard",
+        AfterHide::Capture(_) => "screenshot",
+        AfterHide::Exit => "exit",
+        AfterHide::Shortcut(_, shortcuts::SessionShortcut::Steam(_)) => "steam overlay",
+        AfterHide::Shortcut(_, shortcuts::SessionShortcut::GameBar) => "game bar",
+    };
+    log(&format!(
+        "closing={} reason={reason}",
+        desktop::GENERATION.load(Ordering::Acquire)
+    ));
     let mut handoff = Handoff::capture();
     reset_navigation();
     desktop::invalidate();

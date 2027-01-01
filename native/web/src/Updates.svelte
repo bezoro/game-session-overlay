@@ -1,7 +1,7 @@
 <script lang="ts">
     import { Channel, invoke } from "@tauri-apps/api/core";
     import { onMount, tick } from "svelte";
-    import { ArrowLeft, Check, ChevronRight, CircleCheck, Copy, Download, RefreshCw, RotateCcw, X } from "@lucide/svelte";
+    import { ArrowLeft, Check, ChevronRight, CircleCheck, ClipboardList, Copy, Download, RefreshCw, RotateCcw, X } from "@lucide/svelte";
 
     type Track = "stable" | "testing";
     type Installation = { installed: boolean; channel: Track; canInstall: boolean };
@@ -13,11 +13,11 @@
         digest: string;
         relation: "current" | "newer" | "earlier";
     };
-    const { token, demo, version, copy, ask }: {
+    const { token, demo, version, notify, ask }: {
         token: number;
         demo: boolean;
         version: string;
-        copy: () => void;
+        notify: (message: string) => void;
         ask: (label: string, action: () => void, confirm: string, cancel: string, detail: string) => void;
     } = $props();
     const tracks = { stable: "Stable", testing: "Testing" } as const;
@@ -49,6 +49,27 @@
                 void invoke("cancel_update", {token, request}).catch(() => {});
         };
     });
+
+    let copyRequest = 0;
+    async function copy(kind: "build info" | "diagnostics") {
+        const task = ++copyRequest;
+        const screen = revision;
+        const current = () => alive && screen === revision && task === copyRequest &&
+            !selected && document.hasFocus();
+        try {
+            const lines = ["Game Session Overlay", version];
+            if (kind === "diagnostics") {
+                if (demo) return;
+                const recent = await invoke<string[]>("recent_diagnostics", { token });
+                lines.push("Recent overlay events (UTC)", ...recent);
+            }
+            if (!current()) return;
+            await navigator.clipboard.writeText(lines.join("\n"));
+            if (current()) notify(kind === "diagnostics" ? "Diagnostics copied" : "Build info copied");
+        } catch {
+            if (current()) notify("Could not copy " + kind);
+        }
+    }
 
     function choose(next: Track) {
         if (channel === next) return;
@@ -226,9 +247,14 @@
         <h2>About</h2>
         <h3>Game Session Overlay</h3>
         <div class="version">{version || "Checking version…"}</div>
-        <button class="row" disabled={!version} onclick={copy}>
+        <button class="row" disabled={!version} onclick={() => copy("build info")}>
             <Copy />Copy build info
         </button>
+        {#if !demo}
+            <button class="row" disabled={!version} onclick={() => copy("diagnostics")}>
+                <ClipboardList />Copy diagnostics
+            </button>
+        {/if}
         <h3>Updates</h3>
         {#if demo}
             <p>Live updates are disabled in demo mode.</p>

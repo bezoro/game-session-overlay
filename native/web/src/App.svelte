@@ -62,6 +62,7 @@
         type Mixer,
         type Session,
         type Operation,
+        type HideInput,
         type Transport,
     } from "./desktop";
     import { load, shortcuts, type Shortcut } from "./profiles";
@@ -828,13 +829,13 @@
     }
     function nativeOutside(token: number, escape = false) {
         if (hidden || token !== openingToken || (!escape && !dismissOutside)) return;
-        if (guidePrompt) { if (escape) hide(); return; }
+        if (guidePrompt) { if (escape) hide("outsideEscape"); return; }
         if (popup.open || (page === "Edit profile" && profileName !== profile.name)
             || page === "Profile name" || (page === "Keyboard" && main.querySelector("output:not(.empty)"))) {
             if (escape) notify("Finish editing or cancel before closing");
             return;
         }
-        hide();
+        hide(escape ? "outsideEscape" : "outsideClick");
     }
     let dialogOpen = $state(false);
     let automation = $state(false);
@@ -936,8 +937,8 @@
         epoch++;
         cancelPad();
     }
-    function hide() {
-        if (native) desktop.hide().catch(notify);
+    function hide(input: HideInput = pad ? "controllerBack" : pointer ? "footer" : "escape") {
+        if (native) desktop.hide(openingToken, input).catch(notify);
         else markHidden();
     }
     type Startup = "On" | "Off" | "Blocked";
@@ -1470,7 +1471,7 @@
         cancelPad();
         if (guidePrompt) {
             e.preventDefault();
-            if (e.key === "Escape") hide();
+            if (e.key === "Escape") hide("escape");
             return;
         }
         pad = false;
@@ -1617,15 +1618,6 @@
         run(key);
     }
     let buildVersion = $state(native ? "" : "Browser demo");
-    async function copyBuildInfo() {
-        try {
-            await navigator.clipboard.writeText(`Game Session Overlay\n${buildVersion}`);
-            notify("Build info copied");
-        } catch {
-            notify("Could not copy build info");
-        }
-    }
-
     onMount(() => {
         if (native) void invoke<string>("build_version").then(version => {
             buildVersion = version === "0.0.0" ? "Unversioned build" : `v${version}`;
@@ -2286,7 +2278,7 @@
                     </button>
                 {:else if page === "About"}
                     {#if !hidden}
-                        <Updates bind:this={updates} token={openingToken} version={buildVersion} demo={session.demo} copy={copyBuildInfo} {ask} />
+                        <Updates bind:this={updates} token={openingToken} version={buildVersion} demo={session.demo} {notify} {ask} />
                     {/if}
                 {:else if page === "Navigation sounds"}
                     <h2>Navigation sounds</h2>

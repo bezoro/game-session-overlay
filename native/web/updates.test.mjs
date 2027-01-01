@@ -11,6 +11,13 @@ export async function verifyUpdates(browser, url) {
         let next = 0;
         window.isTauri = true;
         window.calls = [];
+        window.copies = [];
+        Object.defineProperty(navigator, "clipboard", {value: {
+            async writeText(text) {
+                if (window.blockCopy) throw new Error("Clipboard unavailable");
+                window.copies.push(text);
+            },
+        }});
         window.__TAURI_INTERNALS__ = {
             transformCallback: () => ++next,
             async invoke(cmd, args) {
@@ -21,6 +28,12 @@ export async function verifyUpdates(browser, url) {
                 };
                 if (cmd === "mixer") return {channels: [], microphone: null};
                 if (cmd === "build_version") return "0.58.0-preview.150.1+91eb968";
+                if (cmd === "recent_diagnostics") {
+                    window.calls.push(cmd);
+                    if (args.token !== 19) throw "Stale opening";
+                    if (window.holdCopy) return new Promise(resolve => window.finishCopy = resolve);
+                    return ["2026-12-30T19:45:00.065Z opening=19 source=guide"];
+                }
                 if (cmd === "update_status") return {
                     installed: !window.portable, channel: "testing",
                     canInstall: !window.portable && !window.elevated,
@@ -62,6 +75,28 @@ export async function verifyUpdates(browser, url) {
         await click("About");
         await page.getByRole("button", {name:"Testing",pressed:true}).waitFor();
         assert.equal(await calls("update_catalog"),0);
+        await click("Copy build info");
+        assert.equal(await calls("recent_diagnostics"), 0);
+        const build = "Game Session Overlay\nv0.58.0-preview.150.1+91eb968";
+        assert.deepEqual(await page.evaluate(() => window.copies), [build]);
+        await pad("ArrowDown");
+        await page.getByRole("button", {name: "Copy diagnostics"}).and(page.locator(":focus")).waitFor();
+        await pad("Enter");
+        await page.getByText("Diagnostics copied", {exact:true}).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.copies), [
+            build, build + "\nRecent overlay events (UTC)\n2026-12-30T19:45:00.065Z opening=19 source=guide",
+        ]);
+        await page.evaluate(() => window.blockCopy = true);
+        await click("Copy diagnostics");
+        await page.getByText("Could not copy diagnostics", {exact:true}).waitFor();
+        await page.evaluate(() => { window.blockCopy = false; window.holdCopy = true; });
+        await click("Copy diagnostics");
+        await page.waitForFunction(() => !!window.finishCopy);
+        await pad("Escape");
+        await click("About");
+        await page.evaluate(() => window.finishCopy(["stale"]));
+        await page.getByRole("button", {name:"Testing",pressed:true}).waitFor();
+        assert.equal(await page.evaluate(() => window.copies.length), 2);
         await click("Stable");
         await check();
         await page.waitForFunction(() => !!window.finishStable);

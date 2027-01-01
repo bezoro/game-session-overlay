@@ -477,7 +477,10 @@ try {
         window.__TAURI_INTERNALS__ = {
             async invoke(cmd, args) {
                 if (cmd === "ready") return window.nativeShow();
-                if (cmd === "conceal") return window.nativeHidden();
+                if (cmd === "conceal") {
+                    window.lastHide = args;
+                    return window.nativeHidden();
+                }
                 if (cmd === "session" && !window.gameId)
                     return { generation: 4, windows: [], demo: false, elevated: false };
                 if (cmd === "artwork" && args.banner) {
@@ -518,7 +521,16 @@ try {
     assert.match(await art(), /game=1/);
     await titlePage.evaluate(() => {window.nativeKey("Escape"); window.nativeKey("");});
     await titlePage.locator('article[data-hidden="true"]').waitFor({state:"attached", timeout:2000});
+    assert.deepEqual(await titlePage.evaluate(() => window.lastHide), {token:0, input:"controllerBack"});
     assert.match(await art(), /game=1/);
+    for (const input of ["escape", "outsideEscape", "outsideClick", "footer"]) {
+        await titlePage.evaluate(() => window.nativeShow(2, true));
+        if (input === "escape") await titlePage.keyboard.press("Escape");
+        else if (input === "footer") await titlePage.locator("footer button").last().click();
+        else await titlePage.evaluate(v => window.nativeOutside(2, v === "outsideEscape"), input);
+        await titlePage.locator('article[data-hidden="true"]').waitFor({state:"attached", timeout:2000});
+        assert.deepEqual(await titlePage.evaluate(() => window.lastHide), {token:2, input});
+    }
     await titlePage.evaluate(() => window.nativeShow(2, true));
     assert.match(await art(), /game=1/);
     await titlePage.evaluate(() => window.nativeHidden());

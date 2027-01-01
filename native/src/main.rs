@@ -299,13 +299,20 @@ fn exercise_hidden_panel() -> std::collections::BTreeSet<u32> {
     }
 }
 
-fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<OpeningPad>) {
+fn open(
+    w: &WebviewWindow,
+    destination: Destination,
+    source: &'static str,
+    opening_pad: Option<OpeningPad>,
+) {
     if focus::closing() {
         return;
     }
     focus::reset_navigation();
     let from_pad = opening_pad.is_some();
     desktop::invalidate();
+    let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    log(&format!("opening={generation} source={source}"));
     let start = Instant::now();
     let h = handle(w);
     unsafe {
@@ -320,6 +327,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<Opening
                 && IsWindowVisible(foreground) != 0 =>
             {
                 observe(foreground as usize).map(|t| {
+                    log(&format!("previous elevated={:?}", t.elevated));
                     desktop::record_foreground(&t);
                     t.identity
                 })
@@ -350,6 +358,7 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<Opening
             _ => MonitorFromWindow(foreground, MONITOR_DEFAULTTOPRIMARY),
         };
         if GetMonitorInfoW(monitor, &mut mi) == 0 && GetMonitorInfoW(primary(), &mut mi) == 0 {
+            log("monitor unavailable");
             return;
         }
         let r = mi.rcMonitor;
@@ -371,22 +380,49 @@ fn open(w: &WebviewWindow, destination: Destination, opening_pad: Option<Opening
         return;
     }
     sounds::play(sounds::Cue::Open, 1);
-    let _ = w.set_focus();
+    if w.set_focus().is_err() {
+        log("window focus request failed");
+    }
     *OPEN.lock().unwrap() = Some(Opening {
         start,
         pad: opening_pad,
     });
     outside::visible(true);
-    let generation = desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let pending_focus = from_pad && unsafe { GetForegroundWindow() != h };
-    let _ = w.eval(format!(
+    if w.eval(format!(
         "window.nativeShow({generation},{from_pad},{},{pending_focus})",
         automation::enabled()
-    ));
+    ))
+    .is_err()
+    {
+        log("webview show request failed");
+    }
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum HideInput {
+    ControllerBack,
+    Escape,
+    Footer,
+    OutsideClick,
+    OutsideEscape,
+}
+
 #[tauri::command]
-fn conceal(window: WebviewWindow) {
-    focus::dismiss(window)
+fn conceal(window: WebviewWindow, token: u32, input: HideInput) {
+    if desktop::GENERATION.load(std::sync::atomic::Ordering::Acquire) != token {
+        return;
+    }
+    focus::dismiss(
+        window,
+        match input {
+            HideInput::ControllerBack => "controller back",
+            HideInput::Escape => "escape",
+            HideInput::Footer => "footer",
+            HideInput::OutsideClick => "outside click",
+            HideInput::OutsideEscape => "outside escape",
+        },
+    )
 }
 fn finish_hide(window: WebviewWindow, park_cursor: bool) {
     cursor::restore();
@@ -480,13 +516,18 @@ fn frame(window: WebviewWindow, token: u32, web_focus: bool) {
         ));
     }
 }
-fn toggle(w: &WebviewWindow, destination: Destination, opening_pad: Option<OpeningPad>) {
+fn toggle(
+    w: &WebviewWindow,
+    destination: Destination,
+    source: &'static str,
+    opening_pad: Option<OpeningPad>,
+) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         if window.is_visible().unwrap_or(false) {
-            conceal(window)
+            focus::dismiss(window, source)
         } else {
-            open(&window, destination, opening_pad)
+            open(&window, destination, source, opening_pad)
         }
     });
 }
@@ -510,7 +551,7 @@ fn shortcuts(w: WebviewWindow) {
             }
             if msg.message == WM_HOTKEY {
                 if msg.wParam == 1 {
-                    toggle(&w, Destination::Foreground, None)
+                    toggle(&w, Destination::Foreground, "hotkey", None)
                 } else {
                     w.app_handle().exit(0);
                     break;
@@ -871,7 +912,12 @@ fn controller(w: WebviewWindow) {
                             .map_or(Destination::Primary, Destination::Monitor),
                     }
                 };
-                toggle(&w, destination, opening)
+                let source = if settings.key == ActivationKey::Guide {
+                    "guide"
+                } else {
+                    "controller chord"
+                };
+                toggle(&w, destination, source, opening)
             }
             let k = if found.is_some() {
                 direction(gamepad, settings.deadzone)
@@ -931,7 +977,7 @@ fn ready(
     static READY: OnceLock<()> = OnceLock::new();
     if READY.set(()).is_err() {
         if ACTIVATION.get().is_some() {
-            open(&window, Destination::Foreground, None);
+            open(&window, Destination::Foreground, "webview reload", None);
         }
         return;
     }
@@ -968,13 +1014,13 @@ fn start_host(window: WebviewWindow) {
     let b = window.clone();
     std::thread::spawn(move || controller(b));
     if let Some(destination) = restart::destination() {
-        open(&window, destination, None);
+        open(&window, destination, "restart", None);
     } else if flag("--startup") {
         // The hidden first launch skips finish_hide. Apply the same memory
         // target after the WebView has handed off the user's input settings.
         budget(&window, true);
     } else {
-        open(&window, Destination::Foreground, None);
+        open(&window, Destination::Foreground, "startup", None);
     }
     let host = window.clone();
     std::thread::spawn(move || {
@@ -983,7 +1029,7 @@ fn start_host(window: WebviewWindow) {
             if host
                 .run_on_main_thread(move || {
                     if matches!(panel.is_visible(), Ok(false)) {
-                        open(&panel, Destination::Foreground, None);
+                        open(&panel, Destination::Foreground, "activation", None);
                     }
                 })
                 .is_err()
@@ -997,7 +1043,7 @@ fn start_host(window: WebviewWindow) {
         std::thread::spawn(move || {
             for ms in [3200, 8500, 700, 400, 700, 400, 700] {
                 std::thread::sleep(Duration::from_millis(ms));
-                toggle(&window, Destination::Foreground, None);
+                toggle(&window, Destination::Foreground, "verification", None);
             }
             std::thread::sleep(Duration::from_millis(500));
             window.app_handle().exit(0);
@@ -1076,13 +1122,24 @@ fn main() {
         .setup(|app| {
             log(&format!("installed={}", installation::installed()));
             log(&format!(
+                "overlay elevated={:?}",
+                game_session_overlay::targets::own_elevation()
+            ));
+            log(&format!(
                 "Game Session Overlay {}",
                 app.package_info().version
             ));
             Ok(())
         })
         .on_window_event(|_, event| {
-            if matches!(event, tauri::WindowEvent::Focused(_)) {
+            if let tauri::WindowEvent::Focused(focused) = event {
+                if outside::panel_visible() {
+                    log(if *focused {
+                        "panel focus gained"
+                    } else {
+                        "panel focus lost"
+                    });
+                }
                 outside::update();
             }
             if matches!(
@@ -1094,6 +1151,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready,
+            diagnostics::recent_diagnostics,
             updates::update_status,
             updates::update_catalog,
             updates::download_update,

@@ -27,7 +27,15 @@ Omit --demo to use real Windows applications, audio and playback. Window actions
 Profiles live in WebView storage. The host reads local artwork for recognized games and uses a fallback when no art is available. The Steam action requires the Steam overlay renderer in the session process. Screenshot opens the game gallery and capture controls.
 Only one native host runs per Windows session. Launch again to show a hidden panel. Duplicate --startup, --demo and --verify launches exit quietly. Exit the current host before switching modes.
 
-Use --startup --guide to start hidden and open on Guide release. Add `--diagnostics` to record controller availability, focus and timing events in `session.log` beside the executable. Both `--diagnostics` and `--verify` enable the log. A normal launch creates no logger. The worker keeps up to 128 pending events and compacts the file at 1 MiB, keeping approximately the last half. It skips unrelated files and links, retries on the next event after a write failure and spends at most 200 ms waiting for pending events at exit. With automation enabled, `gso status` and MCP `get_status` report failures and dropped events for this process.
+Use `--startup --guide` to start hidden and open on Guide release.
+
+### Diagnose a session
+
+After a problem, open **System → About → Copy diagnostics** before restarting. The clipboard receives the build and up to 128 recent events from this process, with UTC timestamps. If the panel closed unexpectedly, reopen it first. Look for the opening source, Windows and WebView focus, permission state, restart requests, input handoff and the closing reason. A request to close a window only means Windows received the request. Confirm the application actually exited.
+
+A normal launch keeps these events in memory. They disappear at exit, including a restart to change administrator access. The overlay excludes typed text, raw controller input, paths, window titles, and device names. It does not upload the report. Review it before sharing.
+
+For a test spanning restarts, add `--diagnostics` to write `session.log` beside the executable. The `--verify` test mode also enables file logging. The worker keeps up to 128 pending events and compacts the file at 1 MiB, keeping approximately the last half. It skips unrelated files and links, retries on the next event after a write failure and spends at most 200 ms waiting for pending events at exit. With automation enabled, `gso status` and MCP `get_status` report failures and dropped events for this process.
 
 Choose **System → Guide display → Priority list** to follow an ordered set of displays, launchers, a recognized game or the active window. Adding a device puts it first. Arrows move a rule, minus removes it and the primary display remains the fallback. Edits enable the list for the selected profile. Missing screens stay in the list for reconnection. Within each explicit app rule, visible windows take precedence. A minimized launcher retains its previous monitor so starting a game does not move the overlay. The TV can therefore remain the control surface while **Move to this display** recovers a game on the PC. Other profiles keep their own selection.
 

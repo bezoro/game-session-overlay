@@ -249,7 +249,11 @@ impl Replacement {
             return Err("Session changed.".into());
         }
         if unsafe { ShellExecuteExW(&mut call) } == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
+            let code = unsafe { GetLastError() };
+            log(&format!(
+                "restart administrator request failed win32={code}"
+            ));
+            return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
         }
         let process = own(call.hProcess)?;
         let pid = unsafe { GetProcessId(process.as_raw_handle()) };
@@ -363,6 +367,7 @@ fn transfer(
     let child = Replacement::start(&req, || req.valid() && valid() && authorized())?;
     log("restart waiting for replacement");
     if !child.wait_for_ready(valid) || !req.valid() || !valid() {
+        log("restart replacement not ready or session changed");
         return Err("Restart cancelled. This overlay is still running.".into());
     }
     if unsafe { SetEvent(grant.as_raw_handle()) } == 0 {

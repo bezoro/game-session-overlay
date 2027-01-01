@@ -112,6 +112,7 @@ pub async fn change_volume(
 ) -> Result<audio::Channel, String> {
     worker(move || {
         audio::set(&ids, change, || permitted(token))
+            .inspect_err(|_| log("app volume change unconfirmed"))
             .map_err(|_| "Audio change not fully confirmed. Check the mixer.".into())
     })
     .await
@@ -120,6 +121,8 @@ pub async fn change_volume(
 pub async fn microphone(id: String, muted: bool, token: u32) -> Result<audio::Microphone, String> {
     worker(move || {
         audio::set_mic(&id, muted, || permitted(token))
+            .inspect(|_| log("microphone change confirmed"))
+            .inspect_err(|_| log("microphone change unconfirmed"))
             .map_err(|_| "The microphone changed or is unavailable.".into())
     })
     .await
@@ -139,12 +142,20 @@ pub async fn playback(
     token: u32,
 ) -> Result<media::Media, String> {
     worker(move || {
-        media::session(selected, request, || permitted(token))
-            .map_err(|_| "No current media session.".into())
+        let command = request.is_some();
+        let result = media::session(selected, request, || permitted(token));
+        if command {
+            log(if result.is_ok() {
+                "media command accepted"
+            } else {
+                "media command failed"
+            });
+        }
+        result.map_err(|_| "No current media session.".into())
     })
     .await
 }
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
     Focus,
@@ -166,6 +177,7 @@ pub async fn act(
     op: Operation,
     token: u32,
 ) -> Result<(), String> {
+    log(&format!("window command={op:?}"));
     let park = matches!(op, Operation::Park);
     let shortcut = matches!(op, Operation::Steam | Operation::GameBar);
     // SW_MAXIMIZE and SW_RESTORE also activate the destination.
@@ -219,8 +231,11 @@ pub async fn act(
                 }
                 Operation::Close => {
                     if PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
+                        let code = windows_sys::Win32::Foundation::GetLastError();
+                        log(&format!("window close denied win32={code}"));
                         return Err("Close request denied.".into());
                     }
+                    log("window close requested");
                 }
                 Operation::Pin | Operation::Unpin => {
                     if SetWindowPos(
@@ -262,7 +277,8 @@ pub async fn act(
         }
         Ok((t.identity, binding))
     })
-    .await?;
+    .await
+    .inspect_err(|_| log("window command failed or cancelled"))?;
     if let Some(pads) = handoff.filter(|_| target.current() && permitted(token)) {
         window
             .clone()
@@ -274,7 +290,7 @@ pub async fn act(
                     } else if park {
                         focus::dismiss_and_park(window);
                     } else {
-                        conceal(window);
+                        focus::dismiss(window, "window action");
                     }
                 }
             })
@@ -389,7 +405,8 @@ pub async fn launch(
         }
         Ok(())
     })
-    .await?;
+    .await
+    .inspect_err(|_| log("quick access failed or cancelled"))?;
     // Once Windows accepts a launcher request, do not compete with it by
     // explicitly activating the previous application as the panel closes.
     if permitted(token) {
@@ -401,7 +418,7 @@ pub async fn launch(
                         PREV.lock().unwrap().take();
                         log("launcher requested, yielding focus");
                     }
-                    conceal(window);
+                    focus::dismiss(window, "quick access");
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -458,6 +475,7 @@ pub async fn change_master(
 ) -> Result<audio::Channel, String> {
     worker(move || {
         outputs::set_master(&id, change, || permitted(token))
+            .inspect_err(|_| log("master volume change unconfirmed"))
             .map_err(|_| "Check the Windows master level.".to_owned())
     })
     .await
@@ -502,7 +520,11 @@ pub async fn select_output(
 ) -> Result<(), String> {
     worker(move || {
         outputs::select(expected, &id, || permitted(token))
-            .inspect(|_| sounds::output_changed())
+            .inspect(|_| {
+                log("output change confirmed");
+                sounds::output_changed();
+            })
+            .inspect_err(|_| log("output change unconfirmed"))
             .map_err(String::from)
     })
     .await

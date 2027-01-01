@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 export const native = isTauri();
+export type HideInput = "controllerBack" | "escape" | "footer" | "outsideClick" | "outsideEscape";
 export interface Target {
     id: string;
     pid: number;
@@ -116,7 +117,7 @@ export const desktop = {
             request: request ?? null,
             token,
         }),
-    hide: () => invoke("conceal"),
+    hide: (token: number, input: HideInput) => invoke("conceal", { token, input }),
     exit: () => invoke("quit"),
 };
 export function fixture() {

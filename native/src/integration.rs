@@ -30,7 +30,7 @@ pub fn tray(window: &WebviewWindow) -> tauri::Result<()> {
                 }
             ) {
                 if let Some(w) = tray.app_handle().get_webview_window("main") {
-                    toggle(&w, Destination::Foreground, None);
+                    toggle(&w, Destination::Foreground, "tray", None);
                 }
             }
         })
@@ -39,7 +39,7 @@ pub fn tray(window: &WebviewWindow) -> tauri::Result<()> {
                 return;
             };
             match event.id().as_ref() {
-                "panel" => toggle(&w, Destination::Foreground, None),
+                "panel" => toggle(&w, Destination::Foreground, "tray", None),
                 "exit" if w.is_visible().unwrap_or(true) => quit(w),
                 "exit" => app.exit(0),
                 _ => {}

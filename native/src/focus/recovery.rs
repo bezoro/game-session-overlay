@@ -89,6 +89,7 @@ impl Prompt {
     fn visible(&mut self, token: u32, id: &str) {
         if self.token == token && self.target == id && self.gesture == Gesture::Rendering {
             self.gesture = Gesture::Neutral;
+            log("guide recovery instructions visible");
         }
     }
 
@@ -233,7 +234,7 @@ pub(super) fn offer(window: &WebviewWindow, token: u32, pad: OpeningPad, target:
     let w = window.clone();
     let _ = window.run_on_main_thread(move || {
         if desktop::GENERATION.load(Ordering::Acquire) == token && !closing() {
-            super::dismiss(w);
+            super::dismiss(w, "guide recovery");
         }
     });
     true

@@ -77,7 +77,7 @@ The test starts its own demo host with disposable WebView data, checks both clie
 
 ## Diagnostic health
 
-The CLI `status` command and MCP `get_status` include `Snapshot.Diagnostics` even with the panel hidden. `Enabled` means this launch requested local diagnostics. `DroppedEvents` counts events that could not enter the bounded queue. `WriteFailures` counts failed writes or worker startup failures. These counters start over when the host restarts. Neither operation reads log contents or enables logging. Use `trace` or `get_trace` for command receipts.
+The CLI `status` command and MCP `get_status` include `Snapshot.Diagnostics` even with the panel hidden. `Enabled` means this launch requested **file** logging. The in-memory history is available only through **System → About → Copy diagnostics** on the active panel. `DroppedEvents` counts events that could not enter the bounded queue. `WriteFailures` counts failed writes or worker startup failures. These counters start over when the host restarts. Neither operation reads log contents or enables logging. Use `trace` or `get_trace` for command receipts.
 
 ## Native release queries
 
