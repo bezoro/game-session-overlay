@@ -522,9 +522,19 @@ fn toggle(
     source: &'static str,
     opening_pad: Option<OpeningPad>,
 ) {
+    // A second release can be queued while the UI thread is still showing
+    // the first panel. Never turn an outstanding open into a close or vice versa.
+    let requested_from = opening_pad.as_ref().map(|_| outside::panel_visible());
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
-        if window.is_visible().unwrap_or(false) {
+        let Ok(visible) = window.is_visible() else {
+            return;
+        };
+        if requested_from.is_some_and(|was_visible| visible != was_visible) {
+            log("controller toggle ignored: panel already changed");
+            return;
+        }
+        if visible {
             focus::dismiss(window, source)
         } else {
             open(&window, destination, source, opening_pad)
@@ -698,6 +708,7 @@ struct Slot {
 #[derive(Default)]
 struct Pads {
     slots: [Slot; 4],
+    last_activation: Option<Instant>,
     owner: Option<u32>,
     settings: Controls,
 }
@@ -750,6 +761,24 @@ impl Pads {
             }
             slot.neutral = quiet;
         }
+        // A virtual controller can repeat the shortcut across polls or slots.
+        // Accept the first release immediately. An echo never extends the guard
+        // and never consumes normal navigation, Back or the separate UAC hold.
+        if guide.is_some() {
+            if let Some(elapsed) = self
+                .last_activation
+                .map(|last| now.saturating_duration_since(last))
+                .filter(|elapsed| *elapsed < Duration::from_millis(180))
+            {
+                log(&format!(
+                    "controller toggle ignored: repeat after {} ms",
+                    elapsed.as_millis()
+                ));
+                guide = None;
+            } else {
+                self.last_activation = Some(now);
+            }
+        }
         let previous = self.owner.filter(|i| states[*i as usize].is_some());
         let owner = guide
             .or(activity)
@@ -762,6 +791,54 @@ impl Pads {
             activity.is_some() && owner == activity && guide.is_none(),
         )
     }
+}
+
+#[test]
+fn repeated_guide_release_cannot_close_the_panel_during_opening() {
+    let start = Instant::now();
+    let mut pads = Pads::default();
+    let mut sample = |ms, buttons, visible| {
+        let mut states = [None; 4];
+        states[0] = Some(XINPUT_GAMEPAD {
+            wButtons: buttons,
+            ..Default::default()
+        });
+        pads.sample(start + Duration::from_millis(ms), &states, visible)
+    };
+    assert!(!sample(0, 0, false).1);
+    assert!(!sample(10, 1024, false).1);
+    assert!(sample(50, 0, false).1);
+    assert!(!sample(80, 1024, false).1);
+    // The second toggle was dispatched 73 ms after the first on Playnite.
+    assert!(!sample(123, 0, true).1);
+    assert!(sample(132, XINPUT_GAMEPAD_B, true).2);
+    assert!(!sample(145, 0, true).1);
+    // The echo must not extend the original 180 ms guard.
+    assert!(!sample(205, 1024, true).1);
+    assert!(sample(230, 0, true).1);
+}
+
+#[test]
+fn mirrored_guide_releases_are_one_toggle_across_controller_slots() {
+    let start = Instant::now();
+    let mut pads = Pads::default();
+    let mut sample = |ms, first, second| {
+        let pad = |buttons| {
+            Some(XINPUT_GAMEPAD {
+                wButtons: buttons,
+                ..Default::default()
+            })
+        };
+        let states = [pad(first), pad(second), None, None];
+        pads.sample(start + Duration::from_millis(ms), &states, false)
+            .1
+    };
+    assert!(!sample(0, 0, 0));
+    assert!(!sample(10, 1024, 1024));
+    assert!(sample(40, 0, 1024));
+    assert!(!sample(60, 0, 0));
+    assert!(!sample(240, 0, 1024));
+    assert!(sample(290, 0, 0));
 }
 
 #[test]

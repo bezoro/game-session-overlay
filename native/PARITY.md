@@ -42,6 +42,8 @@ Record blocked hardware checks and continue independent work. Verify accessibili
 
 ### Next live session
 
+The first Guide opening after a 4K stream reconnect over Playnite Fullscreen recorded another Guide toggle 73 ms later, before the panel gained focus. The following opening completed normally. The source of the repeated input is unknown. The reader now ignores repeated controller shortcut releases within 180 ms of the accepted release, including overlapping slots. A queued controller toggle also expires when panel visibility changes. Tests reproduced both duplicate sequences before the fix and verified the boundary and immediate Back afterward. Repeat the first-opening test after a reconnect with a real controller.
+
 On `d48b175`, exiting Monster Hunter Wilds over Apollo triggered a delayed Steam Big Picture activation during cloud sync. Guide focus returned to the panel, confirmed by the user and the foreground window. A separate forced activation exercised automatic dismissal after a queue conflict. Retest Playnite separately. The user confirmed Game Bar opens. Its visibility over Apollo and the recipient of a shortcut during a focus change remain separate checks.
 
 The earlier Apollo run passed initial Guide sizing and placement at 4K/144 DPI and 1080p/96 DPI. Native discovery found the Wilds renderer, artwork, card behind Playnite and independent monitor rules. Run `cargo test --locked hidden_panel_desktop -- --ignored --nocapture` for placement on both sides of each available display. Run `hidden_panel_mixed_dpi` with the same flags after reconnecting displays at distinct scales. A single desktop at 1920 pixels wide and 96 DPI passed the former. The latter requires a second display.
