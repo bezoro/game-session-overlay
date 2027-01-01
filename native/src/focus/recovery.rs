@@ -106,18 +106,57 @@ impl Prompt {
     }
 }
 
-fn blocked(target: Identity) -> bool {
-    (unsafe { GetForegroundWindow() as usize == target.handle() })
-        && observe(target.handle()).is_some_and(|t| {
-            t.identity == target && t.elevated == Some(true) && !t.minimized && elevation::game(&t)
-        })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GuideOwner {
+    Game,
+    Panel,
+}
+
+fn guide_owner(game_foreground: bool, panel_focused: bool, web_focus: bool) -> Option<GuideOwner> {
+    match (game_foreground, panel_focused, web_focus) {
+        (true, false, _) => Some(GuideOwner::Game),
+        (false, true, false) => Some(GuideOwner::Panel),
+        _ => None,
+    }
+}
+
+fn elevated_target(target: Identity) -> bool {
+    observe(target.handle()).is_some_and(|t| {
+        t.identity == target && t.elevated == Some(true) && !t.minimized && elevation::game(&t)
+    })
+}
+
+#[test]
+fn recovery_requires_the_game_or_a_focused_panel_with_no_web_focus() {
+    assert_eq!(guide_owner(true, false, true), Some(GuideOwner::Game));
+    assert_eq!(guide_owner(false, true, false), Some(GuideOwner::Panel));
+    assert_eq!(guide_owner(false, true, true), None);
+    assert_eq!(guide_owner(false, false, false), None);
+    assert_eq!(guide_owner(true, true, false), None);
 }
 
 // Runs on the focus worker only, before navigation has ever been enabled.
-// The Windows game remains foreground. Only its original Guide slot may
-// request a normal UAC prompt, and only for this executable.
-pub(super) fn offer(window: &WebviewWindow, token: u32, pad: OpeningPad, target: Identity) -> bool {
+// Keep the same input owner throughout the gesture. Only the opening pad
+// may request a normal UAC prompt, and only for this executable.
+pub(super) fn offer(
+    window: &WebviewWindow,
+    token: u32,
+    pad: OpeningPad,
+    target: Identity,
+    web_focus: bool,
+) -> bool {
     let panel = handle(window);
+    let Some(owner) = guide_owner(
+        unsafe { GetForegroundWindow() as usize == target.handle() },
+        focused(panel),
+        web_focus,
+    ) else {
+        return false;
+    };
+    let owns_focus = || match owner {
+        GuideOwner::Game => unsafe { GetForegroundWindow() as usize == target.handle() },
+        GuideOwner::Panel => focused(panel),
+    };
     let current = || {
         desktop::GENERATION.load(Ordering::Acquire) == token
             && !closing()
@@ -125,7 +164,7 @@ pub(super) fn offer(window: &WebviewWindow, token: u32, pad: OpeningPad, target:
     };
     if flag("--demo")
         || CONTROLS.lock().unwrap().key != ActivationKey::Guide
-        || !blocked(target)
+        || !elevated_target(target)
         || targets::own_elevation() != Some(false)
         || switching_windows()
     {
@@ -159,19 +198,21 @@ pub(super) fn offer(window: &WebviewWindow, token: u32, pad: OpeningPad, target:
             ))
             .is_ok()
     };
-    log("guide recovery offered: elevated foreground retained input");
+    log(match owner {
+        GuideOwner::Game => "guide recovery offered: elevated foreground retained input",
+        GuideOwner::Panel => "guide recovery offered: panel content missing focus",
+    });
     let start = Instant::now();
     let mut last = Gesture::Rendering;
     let mut confirmed = false;
     let mut gained_focus = false;
     if render("offer") {
         while current() && start.elapsed() < TIMEOUT && handoff.current() {
-            let fg = unsafe { GetForegroundWindow() };
-            if fg == panel {
+            if owner == GuideOwner::Game && unsafe { GetForegroundWindow() == panel } {
                 gained_focus = true;
                 break;
             }
-            if fg as usize != target.handle() || switching_windows() {
+            if !owns_focus() || switching_windows() {
                 break;
             }
             let gesture = {
@@ -214,10 +255,15 @@ pub(super) fn offer(window: &WebviewWindow, token: u32, pad: OpeningPad, target:
         log("guide recovery returned to normal focus checks");
         return false;
     }
-    if confirmed && handoff.current() && blocked(target) && !switching_windows() {
+    if confirmed
+        && handoff.current()
+        && owns_focus()
+        && elevated_target(target)
+        && !switching_windows()
+    {
         log("guide recovery confirmed on release");
         render("starting");
-        if restart::from_guide(window.clone(), token, target, handoff).is_ok() {
+        if restart::from_guide(window.clone(), token, target, owner, handoff).is_ok() {
             return true;
         }
         log("guide recovery restart declined or unavailable");

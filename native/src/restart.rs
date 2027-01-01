@@ -284,9 +284,11 @@ impl Replacement {
     }
 }
 
+use focus::recovery::GuideOwner;
+
 enum Origin {
     Panel(Option<String>),
-    HeldGuide(Identity),
+    HeldGuide(Identity, GuideOwner),
 }
 
 // Only the native input reader can authorize this path. Never allow a
@@ -295,12 +297,13 @@ pub(super) fn from_guide(
     window: WebviewWindow,
     token: u32,
     game: Identity,
+    owner: GuideOwner,
     handoff: focus::Handoff,
 ) -> Result<(), String> {
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("Restart already pending.".into());
     }
-    let result = transfer(window, token, Origin::HeldGuide(game), handoff);
+    let result = transfer(window, token, Origin::HeldGuide(game, owner), handoff);
     if result.is_err() {
         BUSY.store(false, Ordering::Release);
     }
@@ -320,16 +323,20 @@ fn transfer(
             && !focus::closing()
             && unsafe { IsWindowVisible(owner) != 0 }
     };
-    let (id, focus_owner) = match origin {
-        Origin::Panel(id) => (id, owner as usize),
-        Origin::HeldGuide(game) => (Some(game.key()), game.handle()),
-    };
-    let authorized = || {
-        if focus_owner == owner as usize {
-            focus::accepts_input(owner)
-        } else {
-            unsafe { GetForegroundWindow() as usize == focus_owner }
+    let (id, focus_owner, guide_owner) = match origin {
+        Origin::Panel(id) => (id, owner as usize, None),
+        Origin::HeldGuide(game, source) => {
+            let expected = match source {
+                GuideOwner::Game => game.handle(),
+                GuideOwner::Panel => owner as usize,
+            };
+            (Some(game.key()), expected, Some(source))
         }
+    };
+    let authorized = || match guide_owner {
+        None => focus::accepts_input(owner),
+        Some(GuideOwner::Panel) => focus::focused(owner),
+        Some(GuideOwner::Game) => unsafe { GetForegroundWindow() as usize == focus_owner },
     };
     if !valid() || flag("--demo") || !authorized() {
         return Err("Session changed.".into());

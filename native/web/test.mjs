@@ -595,6 +595,44 @@ try {
             }, client);
         }
     }
+    // Windows can focus the host without transferring focus to WebView2.
+    // A request can repair it, fail, or outlive the original opening.
+    await titlePage.evaluate(() => {
+        const api = window.__TAURI_INTERNALS__;
+        const original = api.invoke;
+        window.focusAttempts = [];
+        window.focusReports = [];
+        document.hasFocus = () => window.documentFocused;
+        api.invoke = async (cmd, args) => {
+            if (cmd === "focus_panel_content") {
+                window.focusAttempts.push(args.token);
+                if (args.token === 51) window.documentFocused = true;
+                return;
+            }
+            if (cmd === "frame") window.focusReports.push(args);
+            return original(cmd, args);
+        };
+        window.documentFocused = false;
+        return window.nativeShow(51, true);
+    });
+    await titlePage.waitForFunction(() => window.focusReports.length === 1);
+    await titlePage.evaluate(() => {
+        window.documentFocused = false;
+        return window.nativeShow(52, true);
+    });
+    await titlePage.waitForFunction(() => window.focusReports.length === 2);
+    await titlePage.evaluate(async () => {
+        await window.nativeShow(53, true);
+        window.nativeHidden();
+        window.documentFocused = true;
+        await window.nativeShow(54, true);
+    });
+    await titlePage.waitForFunction(() => window.focusReports.length === 3);
+    assert.deepEqual(await titlePage.evaluate(() => window.focusAttempts), [51, 52]);
+    assert.deepEqual(await titlePage.evaluate(() => window.focusReports), [
+        {token:51, webFocus:true}, {token:52, webFocus:false}, {token:54, webFocus:true},
+    ]);
+    await titlePage.evaluate(() => { delete document.hasFocus; });
     for (const motion of ["no-preference", "reduce"]) {
         await titlePage.emulateMedia({ reducedMotion: motion });
         await titlePage.evaluate(() => window.nativeHidden());

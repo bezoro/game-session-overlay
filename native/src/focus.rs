@@ -28,7 +28,7 @@ fn queue(window: HWND) -> Option<GUITHREADINFO> {
     }
 }
 
-fn focused(h: HWND) -> bool {
+pub(super) fn focused(h: HWND) -> bool {
     if h.is_null() {
         return false;
     }
@@ -39,6 +39,36 @@ fn focused(h: HWND) -> bool {
                 q.hwndActive == h && (q.hwndFocus == h || IsChild(h, q.hwndFocus) != 0)
             })
     }
+}
+
+// After a change of integrity level the top-level window can own focus while
+// WebView2 still reports an unfocused document. Repair only that opening.
+// A successful MoveFocus request never substitutes for the DOM focus check.
+#[tauri::command]
+pub fn focus_panel_content(window: WebviewWindow, token: u32) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+    let owner = handle(&window) as usize;
+    let _ = window.with_webview(move |view| {
+        if desktop::GENERATION.load(Ordering::Acquire) != token
+            || closing()
+            || !outside::panel_visible()
+            || OPEN.lock().unwrap().is_none()
+            || !focused(owner as HWND)
+        {
+            return;
+        }
+        let result = unsafe {
+            view.controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+        };
+        match result {
+            Ok(()) => log("webview focus requested for active panel"),
+            Err(error) => log(&format!(
+                "webview focus request failed hr={:?}",
+                error.code()
+            )),
+        }
+    });
 }
 
 pub fn accepts_input(h: HWND) -> bool {
@@ -214,11 +244,11 @@ pub fn confirm(
         let mut repaired = Vec::new();
         while current() && attempts < 30 {
             let native = focused(our);
-            // An elevated game can retain the foreground even though the
-            // WebView reports focus. Never enable background navigation.
-            if !native && !ready && attempts >= 3 && opening_pad.is_some() {
+            // Windows and the document can disagree in either direction,
+            // especially after returning to standard access.
+            if (!native || !web_focus) && !ready && attempts >= 3 && opening_pad.is_some() {
                 if let (Some(pad), Some(target)) = (opening_pad.take(), previous) {
-                    if recovery::offer(&window, token, pad, target) {
+                    if recovery::offer(&window, token, pad, target, web_focus) {
                         return;
                     }
                 }

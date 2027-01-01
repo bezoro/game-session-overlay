@@ -917,10 +917,16 @@
         if (opening !== epoch) return;
         if (!popup.open) await focusFirst();
         if (native) {
-            const deadline = performance.now() + 500;
+            const started = performance.now();
+            let requested = false;
             function reportFocus() {
                 if (opening !== epoch) return;
-                if (!document.hasFocus() && performance.now() < deadline) {
+                const elapsed = performance.now() - started;
+                if (!document.hasFocus() && elapsed < 500) {
+                    if (!requested && elapsed >= 75) {
+                        requested = true;
+                        void invoke("focus_panel_content", { token }).catch(() => {});
+                    }
                     setTimeout(reportFocus, 25);
                     return;
                 }
@@ -2723,7 +2729,7 @@
         {#if guidePrompt}
             <div class="guidePrompt">
                 <h2 id="dialog-title"><ShieldCheck />Administrator access</h2>
-                <p id="dialog-detail"><strong>{guidePrompt.name}</strong> kept focus. Restart the overlay as administrator to use it here. Windows will ask for permission.</p>
+                <p id="dialog-detail"><strong>{guidePrompt.name}</strong> is running as administrator. Restart the overlay with the same access. Windows will ask for permission.</p>
                 <div role="status" aria-live="polite">
                     {#if guidePrompt.phase === "starting"}
                         Check the Windows permission prompt

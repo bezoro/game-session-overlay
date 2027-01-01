@@ -1254,6 +1254,7 @@ fn main() {
             display::hdr::preview::answer_hdr,
             controller_cursor,
             frame,
+            focus::focus_panel_content,
             focus::recovery::guide_prompt_visible,
             conceal,
             quit,

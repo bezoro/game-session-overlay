@@ -148,7 +148,7 @@ The [hidden WebView2 check](src/webview_check.rs) runs with the [gallery check](
 
 Use **Window options → Restart as administrator** when a game requires it. Approve the Windows prompt for the same account. Choose **System → Return to standard mode** at any time, or accept the prompt after the last elevated game closes. Neither choice changes Start with Windows or replays a previous game action.
 
-Open the overlay with Guide. If Windows keeps an administrator game in front of a standard overlay, the panel blocks normal navigation and shows **Administrator access**. Tap Guide to dismiss. To restart only the overlay, use the same controller to hold Guide for one second. Release when prompted, then approve the Windows consent prompt. You may need to do this at the PC. Nothing changes the game's permissions or future startup.
+Open the overlay with Guide. If a standard overlay cannot establish input focus over an administrator game, the panel blocks normal navigation and shows **Administrator access**. After returning to standard mode, the overlay checks that the interface has focus inside the active window and requests it again if necessary. Tap Guide to dismiss. To restart only the overlay, use the same controller to hold Guide for one second. Release when prompted, then approve the Windows consent prompt. You may need to do this at the PC. Nothing changes the game's permissions or future startup.
 
 The prompt times out after 15 seconds. Losing the controller, changing foreground windows or closing the game cancels the request. This recovery is specific to Guide.
 
