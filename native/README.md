@@ -154,6 +154,10 @@ The controller listener can handle Guide independently while Steam Big Picture o
 
 Returning uses the [interactive Explorer desktop](https://devblogs.microsoft.com/oldnewthing/20131118-00/?p=2643/) to open this executable with normal permissions. The current overlay stays active until the replacement has checked its account, privileges and display and loaded the interface. If Explorer is unavailable, exit the overlay with **Ctrl+Alt+F11** and open its usual shortcut from the desktop.
 
+When returning to standard mode, Windows can focus the host while the document still has no keyboard input. The host checks the active panel and its own WebView2 browser before restoring their input link. Navigation stays disabled until the document confirms focus and the previous window releases input.
+
+Run `cargo test --locked --bin game-session-overlay -- --ignored --exact focus::content::tests::restore_document_after_handoff` after building the frontend. The test runs two private WebView2 controls on a separate Windows desktop, reproduces the disconnected queues and checks recovery and three reopenings. It never switches the active desktop or requests administrator access. The offline Windows checks include this test.
+
 On a desktop with Explorer running, run `cargo test --locked --bin game-session-overlay -- --ignored --exact restart::standard::desktop_starts_a_standard_process --nocapture` to verify the launch and acknowledgement with two test processes. It requests no elevation, never takes the Guide listener and runs without a game. Testing an actual privilege change requires an elevated parent.
 
 ### Windows integration

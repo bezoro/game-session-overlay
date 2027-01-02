@@ -1308,7 +1308,7 @@ fn main() {
             display::hdr::preview::answer_hdr,
             controller_cursor,
             frame,
-            focus::focus_panel_content,
+            focus::document_focus,
             focus::recovery::guide_prompt_visible,
             focus::recovery::guide_hold_visible,
             conceal,
@@ -1343,6 +1343,8 @@ fn main() {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
                 if display::hdr::preview::defer_exit(code) {
                     api.prevent_exit();
+                } else {
+                    focus::content::disconnect();
                 }
             } else if matches!(event, tauri::RunEvent::Exit) {
                 diagnostics::finish();

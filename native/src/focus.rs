@@ -9,12 +9,14 @@ use windows_sys::Win32::{
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicU32 = AtomicU32::new(0);
 
+pub(crate) mod content;
 mod handoff;
 pub mod recovery;
 pub use handoff::{observe_pads, pause_polling, Handoff};
 
 pub fn reset_navigation() {
     READY.store(0, Ordering::Release);
+    DOCUMENT.store(0, Ordering::Release);
 }
 
 fn queue(window: HWND) -> Option<GUITHREADINFO> {
@@ -41,39 +43,53 @@ pub(super) fn focused(h: HWND) -> bool {
     }
 }
 
-// After a change of integrity level the top-level window can own focus while
-// WebView2 still reports an unfocused document. Repair only that opening.
-// A successful MoveFocus request never substitutes for the DOM focus check.
+// The first frame only snapshots DOM focus. Later focus and blur events
+// must apply to the same opening, even while the native worker is waiting.
+static DOCUMENT: AtomicU32 = AtomicU32::new(0);
+
 #[tauri::command]
-pub fn focus_panel_content(window: WebviewWindow, token: u32) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-    let owner = handle(&window) as usize;
+pub fn document_focus(token: u32, focused: bool) {
+    if token != 0
+        && desktop::GENERATION.load(Ordering::Acquire) == token
+        && outside::panel_visible()
+        && !closing()
+    {
+        DOCUMENT.store(if focused { token } else { 0 }, Ordering::Release);
+    }
+}
+
+fn document_focused(token: u32) -> bool {
+    DOCUMENT.load(Ordering::Acquire) == token
+}
+
+fn request_document_focus(window: &WebviewWindow, panel: usize, token: u32) {
     let _ = window.with_webview(move |view| {
-        if desktop::GENERATION.load(Ordering::Acquire) != token
-            || closing()
-            || !outside::panel_visible()
-            || OPEN.lock().unwrap().is_none()
-            || !focused(owner as HWND)
-        {
-            return;
-        }
-        let result = unsafe {
-            view.controller()
-                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+        let panel = panel as HWND;
+        let current = || {
+            desktop::GENERATION.load(Ordering::Acquire) == token
+                && !closing()
+                && outside::panel_visible()
+                && !switching_windows()
+                && focused(panel)
         };
-        match result {
-            Ok(()) => log("webview focus requested for active panel"),
-            Err(error) => log(&format!(
-                "webview focus request failed hr={:?}",
-                error.code()
-            )),
+        if current() && !document_focused(token) {
+            content::request(
+                &view.controller(),
+                panel,
+                restart::returning_to_standard(),
+                current,
+            );
         }
     });
 }
 
 pub fn accepts_input(h: HWND) -> bool {
     let token = READY.load(Ordering::Acquire);
-    token != 0 && token == desktop::GENERATION.load(Ordering::Acquire) && !closing() && focused(h)
+    token != 0
+        && token == desktop::GENERATION.load(Ordering::Acquire)
+        && !closing()
+        && document_focused(token)
+        && focused(h)
 }
 
 pub fn closing() -> bool {
@@ -258,6 +274,7 @@ pub fn confirm(
     web_focus: bool,
     mut opening_pad: Option<OpeningPad>,
 ) {
+    document_focus(token, web_focus);
     let from_pad = opening_pad.is_some();
     let h = handle(&window) as usize;
     let previous = *PREV.lock().unwrap();
@@ -285,6 +302,7 @@ pub fn confirm(
         let mut retry = from_pad;
         let mut attempted: Option<Instant> = None;
         let mut attempts = 0;
+        let mut requested = false;
         let mut ready = false;
         let mut repaired = Vec::new();
         let mut repair = None;
@@ -294,8 +312,19 @@ pub fn confirm(
                 continue;
             }
             let native = focused(our);
-            // Windows and the document can disagree in either direction,
-            // especially after returning to standard access.
+            let web_focus = document_focused(token);
+            if !ready && !web_focus {
+                if !requested && native && start.elapsed() >= Duration::from_millis(75) {
+                    requested = true;
+                    request_document_focus(&window, h, token);
+                }
+                // Preserve the document's initial grace period before offering
+                // Guide recovery. A later DOM event can still enable navigation.
+                if start.elapsed() < Duration::from_millis(500) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+            }
             if (!native || !web_focus) && !ready && attempts >= 3 && opening_pad.is_some() {
                 if let (Some(pad), Some(target)) = (opening_pad.take(), previous) {
                     if recovery::offer(&window, token, pad, target, web_focus) {
@@ -433,7 +462,7 @@ pub fn confirm(
             log(&format!(
                 "focus not confirmed native={} web={} previous_active={}",
                 focused(our),
-                web_focus,
+                document_focused(token),
                 previous.is_some_and(still_active)
             ));
             let _ = window.clone().run_on_main_thread(move || {

@@ -196,6 +196,12 @@ pub fn prepare_child() -> bool {
     CHILD.set(req).is_ok()
 }
 
+pub fn returning_to_standard() -> bool {
+    CHILD
+        .get()
+        .is_some_and(|request| request.mode == Mode::Standard)
+}
+
 pub fn destination() -> Option<Destination> {
     let req = CHILD.get()?;
     Some(Destination::Handoff {

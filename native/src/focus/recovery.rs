@@ -317,7 +317,7 @@ pub(super) fn offer(
                     break;
                 }
                 let active = unsafe { GetForegroundWindow() };
-                if active != foreground {
+                if active != foreground || (active == panel && document_focused(token)) {
                     gained = active == panel;
                     break;
                 }

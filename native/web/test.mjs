@@ -595,45 +595,41 @@ try {
             }, client);
         }
     }
-    // Windows can focus the host without transferring focus to WebView2.
-    // A request can repair it, fail, or outlive the original opening.
-    await titlePage.evaluate(() => {
+    // A late focus belongs to the open document. A hidden or superseded
+    // opening must not re-enable navigation or consume another frame.
+    await titlePage.evaluate(async () => {
         const api = window.__TAURI_INTERNALS__;
         const original = api.invoke;
-        window.focusAttempts = [];
+        window.focusEvents = [];
         window.focusReports = [];
         window.layoutTokens = [];
         document.hasFocus = () => window.documentFocused;
         api.invoke = async (cmd, args) => {
-            if (cmd === "focus_panel_content") {
-                window.focusAttempts.push(args.token);
-                if (args.token === 51) window.documentFocused = true;
-                return;
-            }
+            if (cmd === "document_focus") window.focusEvents.push(args);
             if (cmd === "set_side") window.layoutTokens.push(args.token);
             if (cmd === "frame") window.focusReports.push(args);
             return original(cmd, args);
         };
         window.documentFocused = false;
-        return window.nativeShow(51, true);
-    });
-    await titlePage.waitForFunction(() => window.focusReports.length === 1);
-    assert.equal(await titlePage.evaluate(() => window.layoutTokens.at(-1)), 51);
-    await titlePage.evaluate(() => {
+        await window.nativeShow(51, true);
+        window.documentFocused = true;
+        window.dispatchEvent(new Event("focus"));
         window.documentFocused = false;
-        return window.nativeShow(52, true);
-    });
-    await titlePage.waitForFunction(() => window.focusReports.length === 2);
-    await titlePage.evaluate(async () => {
-        await window.nativeShow(53, true);
+        window.dispatchEvent(new Event("blur"));
         window.nativeHidden();
         window.documentFocused = true;
+        window.dispatchEvent(new Event("focus"));
+        const stale = window.nativeShow(53, true);
+        window.nativeHidden();
+        await stale;
         await window.nativeShow(54, true);
     });
-    await titlePage.waitForFunction(() => window.focusReports.length === 3);
-    assert.deepEqual(await titlePage.evaluate(() => window.focusAttempts), [51, 52]);
+    assert.deepEqual(await titlePage.evaluate(() => window.focusEvents), [
+        {token:51, focused:true}, {token:51, focused:false},
+    ]);
+    assert.equal(await titlePage.evaluate(() => window.layoutTokens.at(-1)), 54);
     assert.deepEqual(await titlePage.evaluate(() => window.focusReports), [
-        {token:51, webFocus:true}, {token:52, webFocus:false}, {token:54, webFocus:true},
+        {token:51, webFocus:false}, {token:54, webFocus:true},
     ]);
     await titlePage.evaluate(() => { delete document.hasFocus; });
     for (const motion of ["no-preference", "reduce"]) {

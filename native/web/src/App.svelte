@@ -943,24 +943,13 @@
         if (opening !== epoch) return;
         if (!popup.open) await focusFirst();
         if (native) {
-            const started = performance.now();
-            let requested = false;
-            function reportFocus() {
-                if (opening !== epoch) return;
-                const elapsed = performance.now() - started;
-                if (!document.hasFocus() && elapsed < 500) {
-                    if (!requested && elapsed >= 75) {
-                        requested = true;
-                        void invoke("focus_panel_content", { token }).catch(() => {});
-                    }
-                    setTimeout(reportFocus, 25);
-                    return;
-                }
-                invoke("frame", { token, webFocus: document.hasFocus() }).catch(
-                    notify,
-                );
-            }
-            reportFocus();
+            void invoke("frame", { token, webFocus: document.hasFocus() }).catch(notify);
+        }
+    }
+    function documentFocus(focused: boolean) {
+        windowFocused = focused;
+        if (native && !hidden && openingToken) {
+            void invoke("document_focus", { token: openingToken, focused }).catch(notify);
         }
     }
     function markHidden() {
@@ -1698,9 +1687,9 @@
 <svelte:window
     onblur={() => {
         cancelPad();
-        windowFocused = false;
+        documentFocus(false);
     }}
-    onfocus={() => (windowFocused = true)}
+    onfocus={() => documentFocus(document.hasFocus())}
     onpointermove={(e) => {
         if (!native && (e.movementX || e.movementY)) pad = false;
     }}
