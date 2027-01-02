@@ -737,6 +737,14 @@ struct Pads {
 }
 
 impl Pads {
+    // Ignore the rest of this physical press, including any mirrored slot.
+    // A replacement process also starts unarmed until it observes neutral.
+    fn consume_hold(&mut self) {
+        for slot in &mut self.slots {
+            slot.guide = GuidePress::default();
+        }
+    }
+
     fn configure(&mut self, settings: Controls) {
         if self.settings != settings {
             self.settings = settings;
@@ -813,6 +821,29 @@ impl Pads {
             guide.is_some(),
             activity.is_some() && owner == activity && guide.is_none(),
         )
+    }
+}
+
+#[test]
+fn access_hold_is_consumed_in_the_original_and_replacement_listener() {
+    let t = Instant::now();
+    let mut pads = Pads::default();
+    let sample = |pads: &mut Pads, ms, down| {
+        let mut states = [None; 4];
+        states[0] = Some(XINPUT_GAMEPAD {
+            wButtons: if down { 1024 } else { 0 },
+            ..Default::default()
+        });
+        pads.sample(t + Duration::from_millis(ms), &states, true).1
+    };
+    assert!(!sample(&mut pads, 0, false));
+    assert!(!sample(&mut pads, 10, true));
+    pads.consume_hold();
+    for mut listener in [pads, Pads::default()] {
+        assert!(!sample(&mut listener, 1300, true));
+        assert!(!sample(&mut listener, 1400, false));
+        assert!(!sample(&mut listener, 1600, true));
+        assert!(sample(&mut listener, 1690, false));
     }
 }
 
@@ -907,6 +938,7 @@ fn controller(w: WebviewWindow) {
         let mut trigger = 0;
         let mut trigger_ready = false;
         let mut pads = Pads::default();
+        let mut access = focus::recovery::AccessHold::default();
         let mut probe = Instant::now();
         let mut last_display = None;
         let mut connected = None;
@@ -922,7 +954,7 @@ fn controller(w: WebviewWindow) {
                 settings.key = ActivationKey::Off;
             }
             pads.configure(settings);
-            if !active && settings.key == ActivationKey::Off {
+            if !active && settings.key == ActivationKey::Off && !outside::panel_visible() {
                 pointer::consume(Instant::now(), None, false);
                 // Polling is paused. A hidden read must not remain pinned to
                 // a slot whose controller can disappear while shortcuts are off.
@@ -991,9 +1023,8 @@ fn controller(w: WebviewWindow) {
                 found.filter(|_| active).map(|slot| (slot, gamepad)),
                 guide_released,
             );
-            let recovery =
-                !active && outside::panel_visible() && focus::recovery::sample(now, &states);
-            if guide_released && !testing && !recovery {
+            let consumed = access.sample(&w, h, now, &mut pads, &states, !testing);
+            if guide_released && !testing && !consumed {
                 let opening = found.map(|slot| OpeningPad {
                     slot,
                     connection: focus::Handoff::capture(),
@@ -1024,7 +1055,7 @@ fn controller(w: WebviewWindow) {
             } else {
                 ""
             };
-            if !active || found.is_none() || down || testing {
+            if !active || found.is_none() || down || testing || consumed {
                 armed = false
             } else if k.is_empty() {
                 armed = true
@@ -1279,6 +1310,7 @@ fn main() {
             frame,
             focus::focus_panel_content,
             focus::recovery::guide_prompt_visible,
+            focus::recovery::guide_hold_visible,
             conceal,
             quit,
             outside::dismiss_on_click,

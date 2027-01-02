@@ -19,11 +19,18 @@ use windows_sys::Win32::{
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CHILD: OnceLock<Request> = OnceLock::new();
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Standard,
+    GameAdmin,
+    GuideAdmin,
+}
+
 struct Request {
     nonce: String,
     monitor: usize,
     target: Option<String>,
-    admin: bool,
+    mode: Mode,
 }
 
 fn parse(args: &[String]) -> Option<Request> {
@@ -33,17 +40,15 @@ fn parse(args: &[String]) -> Option<Request> {
     if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let admin = match mode.as_str() {
-        "admin" => true,
-        "standard" => false,
+    let mode = match mode.as_str() {
+        "admin" if window != "-" => Mode::GameAdmin,
+        "guide-admin" => Mode::GuideAdmin,
+        "standard" => Mode::Standard,
         _ => return None,
     };
-    if window == "-" && admin {
-        return None;
-    }
     Some(Request {
         nonce: nonce.clone(),
-        admin,
+        mode,
         monitor: display.parse().ok()?,
         target: (window != "-").then(|| window.clone()),
     })
@@ -88,6 +93,18 @@ fn lookup(id: &str) -> Option<targets::Target> {
     observe(hwnd).filter(|t| t.id == id)
 }
 
+impl Mode {
+    fn guide(elevated: bool, game: Option<Identity>) -> Self {
+        if elevated {
+            Self::Standard
+        } else if game.is_some() {
+            Self::GameAdmin
+        } else {
+            Self::GuideAdmin
+        }
+    }
+}
+
 impl Request {
     fn valid(&self) -> bool {
         let mut info = MONITORINFO {
@@ -97,7 +114,7 @@ impl Request {
         if unsafe { GetMonitorInfoW(self.monitor as HMONITOR, &mut info) } == 0 {
             return false;
         }
-        !self.admin
+        self.mode != Mode::GameAdmin
             || self.target.as_deref().and_then(lookup).is_some_and(|t| {
                 t.elevated == Some(true)
                     && !targets::launcher(&t.process)
@@ -108,7 +125,7 @@ impl Request {
     // RunAs returns a process handle. Desktop automation does not. In both
     // directions the request has its own nonce and account-scoped grant.
     fn ready_signal(&self, pid: u32) -> Vec<u16> {
-        if self.admin {
+        if self.mode != Mode::Standard {
             event_name(&self.nonce, "ready", pid)
         } else {
             event_name(&self.nonce, "standard-ready", 0)
@@ -116,7 +133,11 @@ impl Request {
     }
 
     fn parameters(&self) -> String {
-        let mode = if self.admin { "admin" } else { "standard" };
+        let mode = match self.mode {
+            Mode::Standard => "standard",
+            Mode::GameAdmin => "admin",
+            Mode::GuideAdmin => "guide-admin",
+        };
         let target = self.target.as_deref().unwrap_or("-");
         let mut args = format!("--handoff {} {mode} {} {target}", self.nonce, self.monitor);
         for option in ["--guide", "--diagnostics", "--blur"] {
@@ -169,7 +190,7 @@ pub fn prepare_child() -> bool {
     let Some(req) = parse(&args) else {
         return false;
     };
-    if targets::own_elevation() != Some(req.admin) || !req.valid() {
+    if targets::own_elevation() != Some(req.mode != Mode::Standard) || !req.valid() {
         return false;
     }
     CHILD.set(req).is_ok()
@@ -226,7 +247,7 @@ struct Replacement {
 
 impl Replacement {
     fn start(req: &Request, valid: impl Fn() -> bool) -> Result<Self, String> {
-        if !req.admin {
+        if req.mode == Mode::Standard {
             standard::launch(&req.parameters(), valid)?;
             return Ok(Self {
                 process: None,
@@ -288,7 +309,11 @@ use focus::recovery::GuideOwner;
 
 enum Origin {
     Panel(Option<String>),
-    HeldGuide(Identity, GuideOwner),
+    HeldGuide(GuideOwner),
+}
+
+pub(super) fn busy() -> bool {
+    BUSY.load(Ordering::Acquire)
 }
 
 // Only the native input reader can authorize this path. Never allow a
@@ -296,14 +321,13 @@ enum Origin {
 pub(super) fn from_guide(
     window: WebviewWindow,
     token: u32,
-    game: Identity,
     owner: GuideOwner,
     handoff: focus::Handoff,
 ) -> Result<(), String> {
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("Restart already pending.".into());
     }
-    let result = transfer(window, token, Origin::HeldGuide(game, owner), handoff);
+    let result = transfer(window, token, Origin::HeldGuide(owner), handoff);
     if result.is_err() {
         BUSY.store(false, Ordering::Release);
     }
@@ -323,33 +347,30 @@ fn transfer(
             && !focus::closing()
             && unsafe { IsWindowVisible(owner) != 0 }
     };
-    let (id, focus_owner, guide_owner) = match origin {
-        Origin::Panel(id) => (id, owner as usize, None),
-        Origin::HeldGuide(game, source) => {
-            let expected = match source {
-                GuideOwner::Game => game.handle(),
-                GuideOwner::Panel => owner as usize,
-            };
-            (Some(game.key()), expected, Some(source))
-        }
-    };
-    let authorized = || match guide_owner {
-        None => focus::accepts_input(owner),
-        Some(GuideOwner::Panel) => focus::focused(owner),
-        Some(GuideOwner::Game) => unsafe { GetForegroundWindow() as usize == focus_owner },
+    let authorized = || match &origin {
+        Origin::Panel(_) => focus::accepts_input(owner),
+        Origin::HeldGuide(source) => source.current(owner),
     };
     if !valid() || flag("--demo") || !authorized() {
         return Err("Session changed.".into());
     }
-    let admin = id.is_some();
-    if targets::own_elevation() != Some(!admin) {
+    let previous = || {
+        PREV.lock()
+            .unwrap()
+            .filter(|id| id.current())
+            .map(Identity::key)
+    };
+    let (mode, target) = match &origin {
+        Origin::Panel(Some(key)) => (Mode::GameAdmin, Some(lookup(key).ok_or("Game closed.")?.id)),
+        Origin::Panel(None) => (Mode::Standard, previous()),
+        Origin::HeldGuide(source) => (
+            Mode::guide(source.elevated, source.game),
+            source.game.map(Identity::key).or_else(previous),
+        ),
+    };
+    if targets::own_elevation() != Some(mode == Mode::Standard) {
         return Err("Cannot confirm current privileges.".into());
     }
-    let target = if let Some(key) = id {
-        Some(lookup(&key).ok_or("Game closed.")?.id)
-    } else {
-        PREV.lock().unwrap().map(Identity::key)
-    };
     let req = Request {
         nonce: format!(
             "{:032x}",
@@ -357,16 +378,20 @@ fn transfer(
                 .map_err(|e| e.to_string())?
                 .to_u128()
         ),
-        admin,
+        mode,
         target,
         monitor: unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONULL) } as usize,
     };
     let grant = create(&event_name(&req.nonce, &account()?, 0))?;
-    handoff.before_switch(token, focus_owner)?;
+    // A native Guide hold has already consumed the physical press. Waiting
+    // for its release here would block completion and re-arm the shortcut.
+    if matches!(origin, Origin::Panel(_)) {
+        handoff.before_switch(token, owner as usize)?;
+    }
     if !req.valid() || !valid() || !authorized() {
         return Err("Game or display changed.".into());
     }
-    log(if admin {
+    log(if mode != Mode::Standard {
         "restart requesting administrator"
     } else {
         "restart requesting standard desktop"
@@ -417,13 +442,34 @@ pub async fn change_access(
 }
 
 #[test]
+fn guide_round_trip_does_not_require_an_elevated_game() {
+    for (elevated, mode) in [(false, Mode::GuideAdmin), (true, Mode::Standard)] {
+        let req = Request {
+            nonce: "b".repeat(32),
+            monitor: 1,
+            target: None,
+            mode: Mode::guide(elevated, None),
+        };
+        let args: Vec<_> = req
+            .parameters()
+            .split_whitespace()
+            .skip(1)
+            .map(String::from)
+            .collect();
+        assert_eq!(parse(&args).unwrap().mode, mode);
+    }
+}
+
+#[test]
 fn malformed_handoffs_never_start_a_host() {
     let mut args = vec!["a".repeat(32), "standard".into(), "1".into(), "-".into()];
-    assert!(!parse(&args).unwrap().admin);
+    assert_eq!(parse(&args).unwrap().mode, Mode::Standard);
+    args[1] = "guide-admin".into();
+    assert_eq!(parse(&args).unwrap().mode, Mode::GuideAdmin);
     args[1] = "admin".into();
     assert!(parse(&args).is_none());
     args[3] = "a-1-b-3".into();
-    assert!(parse(&args).unwrap().admin);
+    assert_eq!(parse(&args).unwrap().mode, Mode::GameAdmin);
     args[0] = "invalid".into();
     assert!(parse(&args).is_none());
     assert!(parse(&[]).is_none());
@@ -460,7 +506,7 @@ fn restart_requires_a_live_grant_across_processes() {
             nonce,
             monitor: monitor as usize,
             target: None,
-            admin: false,
+            mode: Mode::Standard,
         };
         let expected = env::var_os("GSO_TEST_GRANT").is_some();
         assert_eq!(

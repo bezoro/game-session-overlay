@@ -627,19 +627,38 @@ dialog {
     background: color-mix(in srgb, var(--accent) 13%, transparent);
     font-weight: 650;
 }
-.guidePrompt [role="status"] span {
-    background: var(--accent);
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    height: .16em;
-    width: 0;
+.accessHold:popover-open {
+    display: flex;
+    position: fixed;
+    inset: .35em .5em auto;
+    width: auto;
+    margin: 0;
+    align-items: center;
+    justify-content: center;
+    gap: .55em;
+    padding: .8em .65em;
+    overflow: hidden;
+    border: 1px solid var(--border, #ffffff40);
+    border-radius: var(--round, .85em);
+    color: var(--text, #fffaf5);
+    background: var(--notification, #231f1e);
+    box-shadow: 0 .25em .95em #0008;
+    font-size: .94em;
+    font-weight: 650;
+    text-align: center;
+    pointer-events: none;
 }
-.guidePrompt [role="status"] .holding {
+.accessHold svg { color: var(--accent); flex: none; }
+.accessHold span {
+    position: absolute;
+    inset: auto 0 0;
+    height: .2em;
+    background: var(--accent);
+    transform-origin: left;
     animation: guide-hold 1s linear forwards;
 }
-.guidePrompt [role="status"] .full { width: 100%; }
-@keyframes guide-hold { to { width: 100%; } }
+.accessHold span.full { animation: none; }
+@keyframes guide-hold { from { transform: scaleX(0); } }
 .guidePrompt small {
     display: block;
     margin-top: .95em;

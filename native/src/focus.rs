@@ -289,6 +289,10 @@ pub fn confirm(
         let mut repaired = Vec::new();
         let mut repair = None;
         while current() && attempts < 30 {
+            if recovery::pending(token) {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
             let native = focused(our);
             // Windows and the document can disagree in either direction,
             // especially after returning to standard access.
@@ -323,12 +327,10 @@ pub fn confirm(
                         log("launcher changed or recovery expired");
                         break;
                     }
-                    if action == LauncherAction::Refocus {
-                        attempted = Some(Instant::now());
-                    } else {
-                        retry = false;
-                        repair = None;
+                    if action == LauncherAction::Hide {
+                        break;
                     }
+                    attempted = Some(Instant::now());
                     let panel = window.clone();
                     let _ = window.run_on_main_thread(move || {
                         if desktop::GENERATION.load(Ordering::Acquire) != token
@@ -343,17 +345,9 @@ pub fn confirm(
                         {
                             return;
                         }
-                        if action == LauncherAction::Refocus {
+                        if !recovery::pending(token) {
                             log("late launcher activation: requesting panel focus");
                             let _ = panel.set_focus();
-                        } else {
-                            // The launcher already has input. Hide without handing off
-                            // to a stale game window or waiting for its buttons.
-                            log("launcher retained foreground: hiding panel");
-                            reset_navigation();
-                            desktop::invalidate();
-                            PREV.lock().unwrap().take();
-                            super::finish_hide(panel, false);
                         }
                     });
                 } else {
@@ -430,6 +424,12 @@ pub fn confirm(
             std::thread::sleep(Duration::from_millis(20));
         }
         if current() {
+            READY
+                .compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire)
+                .ok();
+            if from_pad && recovery::launcher_offer(&window, token) && !current() {
+                return;
+            }
             log(&format!(
                 "focus not confirmed native={} web={} previous_active={}",
                 focused(our),

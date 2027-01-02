@@ -108,14 +108,14 @@ fn readiness_is_scoped_to_the_direction_and_request() {
         nonce: "a".repeat(32),
         monitor: 1,
         target: None,
-        admin: false,
+        mode: Mode::Standard,
     };
     let standard = req.ready_signal(42);
     assert_eq!(standard, req.ready_signal(0));
-    req.admin = true;
+    req.mode = Mode::GameAdmin;
     assert_ne!(standard, req.ready_signal(42));
     assert_ne!(req.ready_signal(42), req.ready_signal(43));
-    req.admin = false;
+    req.mode = Mode::Standard;
     req.nonce = "b".repeat(32);
     assert_ne!(standard, req.ready_signal(0));
 }
@@ -140,7 +140,7 @@ fn desktop_starts_a_standard_process() {
         nonce,
         monitor: monitor as usize,
         target: None,
-        admin: false,
+        mode: Mode::Standard,
     };
     let done = event_name(&req.nonce, "test-complete", 0);
     let finish = event_name(&req.nonce, "test-finish", 0);

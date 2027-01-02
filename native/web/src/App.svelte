@@ -454,17 +454,44 @@
         }
         offerAccess();
     }
-    type GuidePhase = "offer" | "holding" | "release" | "starting" | "cancelled";
-    let guidePrompt = $state<{id: string; name: string; phase: GuidePhase} | null>(null);
-    // This dialog never sends a restart request. The host checks a fresh,
-    // physical Guide hold on the original slot after the first painted frame.
-    async function nativeGuidePrompt(token: number, id: string, phase: GuidePhase) {
+    let guidePrompt = $state<{id: string; name: string} | null>(null);
+    type AccessPhase = "offer" | "holding" | "starting" | "cancelled" | "clear";
+    let holdBanner: HTMLDivElement;
+    let accessHold = $state<{press: number; elevated: boolean; phase: AccessPhase} | null>(null);
+    let holdFallback = $state<boolean | null>(null);
+    function resetHold() {
+        accessHold = null;
+        holdFallback = null;
+        if (holdBanner?.matches(":popover-open")) holdBanner.hidePopover();
+    }
+    // Acknowledge a painted banner only. The host owns timing, identity and UAC.
+    async function nativeAccessHold(token: number, press: number, elevated: boolean, phase: AccessPhase) {
         if (!native || hidden || token !== openingToken) return;
-        if (phase !== "offer") {
-            if (guidePrompt?.id !== id) return;
-            guidePrompt.phase = phase;
-            return;
+        if (phase === "offer") holdFallback = elevated;
+        if (phase === "clear" && !press) holdFallback = null;
+        if (phase !== "holding" && phase !== "offer" && accessHold?.press !== press) return;
+        if (phase === "clear") {
+            if (holdFallback === null) { resetHold(); return; }
+            accessHold = {press: 0, elevated: holdFallback, phase: "offer"};
+        } else {
+            cancelPad();
+            accessHold = {press, elevated, phase};
         }
+        await tick();
+        if (hidden || token !== openingToken || !accessHold) return;
+        if (!holdBanner.matches(":popover-open")) holdBanner.showPopover();
+        if (phase === "holding") {
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (!hidden && token === openingToken && accessHold?.press === press &&
+                    accessHold.phase === "holding" && holdBanner.matches(":popover-open"))
+                    void invoke("guide_hold_visible", {token, press}).catch(notify);
+            }));
+        } else if (phase === "cancelled") {
+            setTimeout(() => nativeAccessHold(token, press, elevated, "clear"), 1800);
+        }
+    }
+    async function nativeGuidePrompt(token: number, id: string, phase: string) {
+        if (!native || hidden || token !== openingToken || phase !== "offer") return;
         const target = session.windows.find(t => t.id === id);
         if (guidePrompt || session.generation !== token || session.opening !== id ||
             !target?.elevated || session.elevated !== false || session.demo || restarting) return;
@@ -474,7 +501,7 @@
             offered.delete(offer.kind + offer.instance);
         const title = Array.from(appName(target));
         const name = title.length > 48 ? title.slice(0, 47).join("") + "…" : title.join("");
-        guidePrompt = {id, name, phase};
+        guidePrompt = {id, name};
         await tick();
         if (hidden || token !== openingToken || guidePrompt?.id !== id) return;
         if (!popup.open) popup.showModal();
@@ -884,6 +911,7 @@
     async function show(token = 0, fromPad = false, automate = false, waiting = false) {
         pendingFocus = waiting;
         automation = automate;
+        resetHold();
         openingToken = token;
         guidePrompt = null;
         pad = fromPad;
@@ -936,6 +964,7 @@
         }
     }
     function markHidden() {
+        resetHold();
         hidden = true;
         if (guidePrompt) { guidePrompt = null; popup.close(); }
         epoch++;
@@ -1635,6 +1664,7 @@
         Object.assign(window, {
             nativeShow: show,
             nativeGuidePrompt,
+            nativeAccessHold,
             nativeFocusConfirmed,
             nativeAutomation,
             nativeHidden: markHidden,
@@ -2728,22 +2758,8 @@
             <div class="guidePrompt">
                 <h2 id="dialog-title"><ShieldCheck />Administrator access</h2>
                 <p id="dialog-detail"><strong>{guidePrompt.name}</strong> is running as administrator. Restart the overlay with the same access. Windows will ask for permission.</p>
-                <div role="status" aria-live="polite">
-                    {#if guidePrompt.phase === "starting"}
-                        Check the Windows permission prompt
-                    {:else if guidePrompt.phase === "cancelled"}
-                        Restart cancelled
-                    {:else}
-                        <Gamepad2 />
-                        {#if guidePrompt.phase === "release"}Release Guide to restart
-                        {:else if guidePrompt.phase === "holding"}Keep holding Guide…
-                        {:else}Hold Guide for 1 second{/if}
-                        <span class:holding={guidePrompt.phase === "holding"} class:full={guidePrompt.phase === "release"}></span>
-                    {/if}
-                </div>
-                {#if guidePrompt.phase !== "starting" && guidePrompt.phase !== "cancelled"}
-                    <small>Tap Guide to dismiss</small>
-                {/if}
+                <div role="status"><Gamepad2 />Hold Guide for 1 second</div>
+                <small>Tap Guide to dismiss</small>
             </div>
         {:else}
         <h2 id="dialog-title">{modal}</h2>
@@ -2761,4 +2777,19 @@
         </div>
         {/if}
     </dialog>
+    <div class="accessHold" bind:this={holdBanner} popover="manual" role="status" aria-live="polite">
+        {#if accessHold}
+            <ShieldCheck />
+            {#if accessHold.phase === "cancelled"}
+                Restart cancelled
+            {:else if accessHold.phase === "starting"}
+                {accessHold.elevated ? "Returning to standard mode…" : "Check the Windows permission prompt"}
+            {:else}
+                {accessHold.elevated ? "Hold Guide to return to standard mode" : "Hold Guide to run as administrator"}
+            {/if}
+            {#if accessHold.phase === "holding" || accessHold.phase === "starting"}
+                <span class:full={accessHold.phase === "starting"}></span>
+            {/if}
+        {/if}
+    </div>
 </article>

@@ -1,123 +1,41 @@
-//! One narrowly scoped action when a higher-integrity game keeps foreground.
-//! Never route navigation, shortcuts or ordinary buttons into a background panel.
+//! The physical Guide is independent of WebView navigation. The WebView
+//! acknowledges a visible indicator but cannot start or complete a hold.
 use super::*;
 use game_session_overlay::targets;
 
-const HOLD: Duration = Duration::from_secs(1);
-const LIMIT: Duration = Duration::from_secs(4);
-const TIMEOUT: Duration = Duration::from_secs(15);
 const GUIDE: u16 = 0x400;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Gesture {
-    Rendering,
-    Neutral,
-    Ready,
-    Holding(Instant),
-    Release(Instant),
-    Confirmed,
-    Cancelled,
-}
-
-impl Gesture {
-    fn sample(self, now: Instant, pad: Option<XINPUT_GAMEPAD>) -> Self {
-        use Gesture::*;
-        let Some(mut pad) = pad else { return Cancelled };
-        let held = pad.wButtons & GUIDE != 0;
-        pad.wButtons &= !GUIDE;
-        let quiet = handoff::neutral(pad);
-        match self {
-            Rendering | Confirmed | Cancelled => self,
-            Neutral if !held && quiet => Ready,
-            Neutral => Neutral,
-            Ready if !held => Ready,
-            Ready if quiet => Holding(now),
-            Ready => Cancelled,
-            Holding(start) | Release(start) => {
-                let elapsed = now.saturating_duration_since(start);
-                if !quiet || elapsed > LIMIT {
-                    Cancelled
-                } else if !held {
-                    // A long gap in observation cannot substitute for seeing the
-                    // button still held at the threshold.
-                    if matches!(self, Release(_)) {
-                        Confirmed
-                    } else {
-                        Cancelled
-                    }
-                } else if elapsed >= HOLD {
-                    Release(start)
-                } else {
-                    self
-                }
-            }
-        }
-    }
-}
+const TAP: Duration = Duration::from_millis(220);
+const HOLD: Duration = Duration::from_secs(1);
+const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct Prompt {
     token: u32,
     slot: u32,
-    target: String,
-    gesture: Gesture,
+    game: Identity,
+    visible: bool,
 }
-
 static PROMPT: Mutex<Option<Prompt>> = Mutex::new(None);
+static HOLD_TOKEN: AtomicU32 = AtomicU32::new(0);
+static PAINTED: AtomicU32 = AtomicU32::new(0);
 
-// The UI acknowledges a painted instruction. It cannot synthesize consent.
 #[tauri::command]
 pub fn guide_prompt_visible(token: u32, id: String) {
     if let Some(p) = PROMPT.lock().unwrap().as_mut() {
-        p.visible(token, &id);
-    }
-}
-
-// Called on the existing controller thread, without a second XInput reader.
-// Consume the release here so it cannot also toggle the overlay.
-pub fn sample(now: Instant, pads: &[Option<XINPUT_GAMEPAD>; 4]) -> bool {
-    let mut prompt = PROMPT.lock().unwrap();
-    let Some(p) = prompt.as_mut() else {
-        return false;
-    };
-    if p.token != desktop::GENERATION.load(Ordering::Acquire) || closing() {
-        return false;
-    }
-    p.sample(now, pads)
-}
-
-impl Prompt {
-    fn visible(&mut self, token: u32, id: &str) {
-        if self.token == token && self.target == id && self.gesture == Gesture::Rendering {
-            self.gesture = Gesture::Neutral;
-            log("guide recovery instructions visible");
+        if p.token == token && p.game.key() == id {
+            p.visible = true;
         }
     }
+}
 
-    fn sample(&mut self, now: Instant, pads: &[Option<XINPUT_GAMEPAD>; 4]) -> bool {
-        if pads
-            .iter()
-            .enumerate()
-            .any(|(i, pad)| i != self.slot as usize && pad.is_some_and(|x| x.wButtons & GUIDE != 0))
-        {
-            self.gesture = Gesture::Cancelled;
-        }
-        self.gesture = self.gesture.sample(now, pads[self.slot as usize]);
-        matches!(self.gesture, Gesture::Confirmed | Gesture::Cancelled)
+#[tauri::command]
+pub fn guide_hold_visible(token: u32, press: u32) {
+    if pending(token) {
+        PAINTED.store(press, Ordering::Release);
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GuideOwner {
-    Game,
-    Panel,
-}
-
-fn guide_owner(game_foreground: bool, panel_focused: bool, web_focus: bool) -> Option<GuideOwner> {
-    match (game_foreground, panel_focused, web_focus) {
-        (true, false, _) => Some(GuideOwner::Game),
-        (false, true, false) => Some(GuideOwner::Panel),
-        _ => None,
-    }
+pub fn pending(token: u32) -> bool {
+    token != 0 && HOLD_TOKEN.load(Ordering::Acquire) == token
 }
 
 fn elevated_target(target: Identity) -> bool {
@@ -126,18 +44,232 @@ fn elevated_target(target: Identity) -> bool {
     })
 }
 
-#[test]
-fn recovery_requires_the_game_or_a_focused_panel_with_no_web_focus() {
-    assert_eq!(guide_owner(true, false, true), Some(GuideOwner::Game));
-    assert_eq!(guide_owner(false, true, false), Some(GuideOwner::Panel));
-    assert_eq!(guide_owner(false, true, true), None);
-    assert_eq!(guide_owner(false, false, false), None);
-    assert_eq!(guide_owner(true, true, false), None);
+fn launcher(hwnd: usize) -> Option<Identity> {
+    observe(hwnd)
+        .filter(|t| !t.minimized && fullscreen_launcher(&t.process, &t.title))
+        .map(|t| t.identity)
 }
 
-// Runs on the focus worker only, before navigation has ever been enabled.
-// Keep the same input owner throughout the gesture. Only the opening pad
-// may request a normal UAC prompt, and only for this executable.
+#[derive(Clone, Copy)]
+pub(crate) struct GuideOwner {
+    pub elevated: bool,
+    pub game: Option<Identity>,
+    foreground: Option<Identity>,
+}
+
+impl GuideOwner {
+    fn capture(panel: HWND, token: u32, slot: usize) -> Option<Self> {
+        let elevated = targets::own_elevation()?;
+        let game = match PROMPT.lock().unwrap().as_ref().filter(|p| p.token == token) {
+            Some(p) if p.visible && p.slot as usize == slot => Some(p.game),
+            Some(_) => return None,
+            None => None,
+        };
+        let h = unsafe { GetForegroundWindow() };
+        let foreground = if h == panel {
+            None
+        } else if let Some(target) = game {
+            Some(target)
+        } else {
+            Some(launcher(h as usize)?)
+        };
+        let owner = Self {
+            elevated,
+            game,
+            foreground,
+        };
+        owner.current(panel).then_some(owner)
+    }
+
+    fn owns_foreground(self, panel: HWND) -> bool {
+        let expected = self.foreground.map_or(panel as usize, Identity::handle);
+        unsafe { GetForegroundWindow() as usize == expected }
+    }
+
+    pub(crate) fn current(self, panel: HWND) -> bool {
+        self.owns_foreground(panel)
+            && !switching_windows()
+            && self.game.is_none_or(elevated_target)
+            && self
+                .foreground
+                .is_none_or(|id| Some(id) == self.game || launcher(id.handle()) == Some(id))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    Show,
+    Cancel,
+    Confirm,
+}
+
+#[derive(Debug)]
+struct Gesture {
+    down: Instant,
+    last: Instant,
+    shown: Option<Instant>,
+}
+
+impl Gesture {
+    fn new(now: Instant) -> Self {
+        Self {
+            down: now,
+            last: now,
+            shown: None,
+        }
+    }
+
+    fn consumes_release(&self, now: Instant) -> bool {
+        self.shown.is_some() || now.duration_since(self.down) >= TAP
+    }
+
+    fn sample(&mut self, now: Instant, painted: bool) -> Step {
+        // A polling interruption cannot be evidence of a continuous press.
+        if now.duration_since(self.last) > Duration::from_millis(200) {
+            return Step::Cancel;
+        }
+        self.last = now;
+        if let Some(shown) = self.shown {
+            if now.duration_since(shown) >= HOLD {
+                return if painted { Step::Confirm } else { Step::Cancel };
+            }
+        } else if now.duration_since(self.down) >= TAP {
+            self.shown = Some(now);
+            return Step::Show;
+        }
+        Step::Wait
+    }
+}
+
+struct Press {
+    token: u32,
+    slot: usize,
+    clock: Gesture,
+    connection: Handoff,
+    owner: GuideOwner,
+}
+
+fn only_guide(pads: &[Option<XINPUT_GAMEPAD>; 4], slot: usize) -> bool {
+    pads[slot].is_some_and(|p| p.wButtons == GUIDE)
+        && pads.iter().enumerate().all(|(i, state)| {
+            state.is_none_or(|mut pad| {
+                if i == slot {
+                    pad.wButtons &= !GUIDE;
+                }
+                handoff::neutral(pad)
+            })
+        })
+}
+
+#[derive(Default)]
+pub struct AccessHold {
+    press: Option<Press>,
+    sequence: u32,
+}
+
+fn render(window: &WebviewWindow, token: u32, press: u32, elevated: bool, phase: &str) -> bool {
+    window
+        .eval(format!(
+            "window.nativeAccessHold({token},{press},{elevated},'{phase}')"
+        ))
+        .is_ok()
+}
+
+impl AccessHold {
+    // Called after Pads::sample. Consume an interrupted or completed hold
+    // through neutral. A short tap still belongs to the normal toggle.
+    pub fn sample(
+        &mut self,
+        window: &WebviewWindow,
+        panel: HWND,
+        now: Instant,
+        pads: &mut Pads,
+        states: &[Option<XINPUT_GAMEPAD>; 4],
+        enabled: bool,
+    ) -> bool {
+        let token = desktop::GENERATION.load(Ordering::Acquire);
+        let enabled = enabled
+            && pads.settings.key == ActivationKey::Guide
+            && outside::panel_visible()
+            && !closing()
+            && !restart::busy();
+        if self.press.is_none() {
+            if !enabled {
+                return restart::busy();
+            }
+            let Some(slot) = pads.slots.iter().position(|s| s.guide.started == Some(now)) else {
+                return false;
+            };
+            if flag("--demo") || !only_guide(states, slot) {
+                return false;
+            }
+            let Some(owner) = GuideOwner::capture(panel, token, slot) else {
+                return false;
+            };
+            self.sequence = self.sequence.wrapping_add(1).max(1);
+            self.press = Some(Press {
+                token,
+                slot,
+                clock: Gesture::new(now),
+                connection: Handoff::capture(),
+                owner,
+            });
+            PAINTED.store(0, Ordering::Release);
+            HOLD_TOKEN.store(token, Ordering::Release);
+        }
+        let p = self.press.as_mut().unwrap();
+        let seq = self.sequence;
+        let step = if !enabled
+            || token != p.token
+            || !only_guide(states, p.slot)
+            || !p.connection.current()
+            || !p.owner.owns_foreground(panel)
+            || switching_windows()
+        {
+            Step::Cancel
+        } else {
+            p.clock.sample(now, PAINTED.load(Ordering::Acquire) == seq)
+        };
+        let show = |phase| render(window, p.token, seq, p.owner.elevated, phase);
+        match step {
+            Step::Wait => return true,
+            Step::Show if show("holding") => return true,
+            _ => {}
+        }
+        let p = self.press.take().unwrap();
+        let consume = p.clock.consumes_release(now)
+            || token != p.token
+            || !p.connection.current()
+            || states[p.slot].is_none_or(|pad| pad.wButtons != 0);
+        if consume {
+            pads.consume_hold();
+        }
+        if step == Step::Confirm && p.owner.current(panel) {
+            let window = window.clone();
+            log("Guide access hold completed");
+            render(&window, token, seq, p.owner.elevated, "starting");
+            std::thread::spawn(move || {
+                if restart::from_guide(window.clone(), token, p.owner, p.connection).is_err() {
+                    log("Guide access restart cancelled or unavailable");
+                    render(&window, token, seq, p.owner.elevated, "cancelled");
+                }
+                HOLD_TOKEN
+                    .compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire)
+                    .ok();
+            });
+        } else {
+            HOLD_TOKEN.store(0, Ordering::Release);
+            if p.clock.shown.is_some() {
+                render(window, p.token, seq, p.owner.elevated, "clear");
+            }
+        }
+        consume
+    }
+}
+
+// A blocked game keeps its original, slot-bound prompt. Normal navigation
+// stays off. The same physical hold drives both this and the top banner.
 pub(super) fn offer(
     window: &WebviewWindow,
     token: u32,
@@ -146,37 +278,18 @@ pub(super) fn offer(
     web_focus: bool,
 ) -> bool {
     let panel = handle(window);
-    let Some(owner) = guide_owner(
-        unsafe { GetForegroundWindow() as usize == target.handle() },
-        focused(panel),
-        web_focus,
-    ) else {
-        return false;
-    };
-    let owns_focus = || match owner {
-        GuideOwner::Game => unsafe { GetForegroundWindow() as usize == target.handle() },
-        GuideOwner::Panel => focused(panel),
-    };
-    let current = || {
-        desktop::GENERATION.load(Ordering::Acquire) == token
-            && !closing()
-            && unsafe { IsWindowVisible(panel) != 0 }
-    };
+    let foreground = unsafe { GetForegroundWindow() };
     if flag("--demo")
         || CONTROLS.lock().unwrap().key != ActivationKey::Guide
         || !elevated_target(target)
         || targets::own_elevation() != Some(false)
         || switching_windows()
+        || !pad.connection.current()
+        || !(foreground as usize == target.handle() || (focused(panel) && !web_focus))
     {
         return false;
     }
-    let OpeningPad {
-        slot,
-        connection: handoff,
-    } = pad;
-    if !handoff.current() {
-        return false;
-    }
+    let current = || desktop::GENERATION.load(Ordering::Acquire) == token && !closing();
     {
         let mut prompt = PROMPT.lock().unwrap();
         if !current() {
@@ -184,62 +297,41 @@ pub(super) fn offer(
         }
         *prompt = Some(Prompt {
             token,
-            slot,
-            target: target.key(),
-            gesture: Gesture::Rendering,
+            slot: pad.slot,
+            game: target,
+            visible: false,
         });
     }
-    let render = |phase: &str| {
-        // Identity keys contain only hex digits and hyphens.
-        window
-            .eval(format!(
-                "window.nativeGuidePrompt({token},'{}','{phase}')",
-                target.key()
-            ))
-            .is_ok()
-    };
-    log(match owner {
-        GuideOwner::Game => "guide recovery offered: elevated foreground retained input",
-        GuideOwner::Panel => "guide recovery offered: panel content missing focus",
-    });
-    let start = Instant::now();
-    let mut last = Gesture::Rendering;
-    let mut confirmed = false;
-    let mut gained_focus = false;
-    if render("offer") {
-        while current() && start.elapsed() < TIMEOUT && handoff.current() {
-            if owner == GuideOwner::Game && unsafe { GetForegroundWindow() == panel } {
-                gained_focus = true;
-                break;
-            }
-            if !owns_focus() || switching_windows() {
-                break;
-            }
-            let gesture = {
-                let prompt = PROMPT.lock().unwrap();
-                let Some(p) = prompt.as_ref().filter(|p| p.token == token) else {
-                    return true;
-                };
-                p.gesture
-            };
-            if gesture == Gesture::Rendering && start.elapsed() > Duration::from_secs(2) {
-                log("guide recovery instructions not acknowledged");
-                break;
-            }
-            if gesture != last {
-                last = gesture;
-                match gesture {
-                    Gesture::Holding(_) if !render("holding") => break,
-                    Gesture::Release(_) if !render("release") => break,
-                    Gesture::Confirmed => {
-                        confirmed = true;
-                        break;
-                    }
-                    Gesture::Cancelled => break,
-                    _ => {}
+    let started = Instant::now();
+    let mut gained = false;
+    if window
+        .eval(format!(
+            "window.nativeGuidePrompt({token},'{}','offer')",
+            target.key()
+        ))
+        .is_ok()
+    {
+        while current() && pad.connection.current() {
+            if !pending(token) {
+                if started.elapsed() >= OFFER_TIMEOUT || switching_windows() {
+                    break;
+                }
+                let active = unsafe { GetForegroundWindow() };
+                if active != foreground {
+                    gained = active == panel;
+                    break;
+                }
+                if started.elapsed() >= Duration::from_secs(2)
+                    && !PROMPT
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .is_some_and(|p| p.token == token && p.visible)
+                {
+                    break;
                 }
             }
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     {
@@ -248,128 +340,107 @@ pub(super) fn offer(
             *prompt = None;
         }
     }
-    if !current() {
-        return true;
-    }
-    if gained_focus {
-        log("guide recovery returned to normal focus checks");
+    if gained {
         return false;
     }
-    if confirmed
-        && handoff.current()
-        && owns_focus()
-        && elevated_target(target)
-        && !switching_windows()
-    {
-        log("guide recovery confirmed on release");
-        render("starting");
-        if restart::from_guide(window.clone(), token, target, owner, handoff).is_ok() {
-            return true;
-        }
-        log("guide recovery restart declined or unavailable");
-        if current() && render("cancelled") {
-            std::thread::sleep(Duration::from_millis(1600));
-        }
-    } else {
-        log(if start.elapsed() >= TIMEOUT {
-            "guide recovery timed out"
-        } else {
-            "guide recovery cancelled"
+    if current() {
+        let panel = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if desktop::GENERATION.load(Ordering::Acquire) == token && !closing() {
+                super::dismiss(panel, "guide recovery");
+            }
         });
     }
-    let w = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        if desktop::GENERATION.load(Ordering::Acquire) == token && !closing() {
-            super::dismiss(w, "guide recovery");
+    true
+}
+
+// When Steam/Playnite owns input, keep only the physical Guide available.
+// No ordinary action is forwarded to a background panel.
+pub(super) fn launcher_offer(window: &WebviewWindow, token: u32) -> bool {
+    if flag("--demo") || CONTROLS.lock().unwrap().key != ActivationKey::Guide || switching_windows()
+    {
+        return false;
+    }
+    let h = unsafe { GetForegroundWindow() } as usize;
+    let Some(id) = launcher(h) else { return false };
+    let Some(elevated) = targets::own_elevation() else {
+        return false;
+    };
+    let start = Instant::now();
+    if !render(window, token, 0, elevated, "offer") {
+        return false;
+    }
+    log("Guide access available while launcher retains focus");
+    while desktop::GENERATION.load(Ordering::Acquire) == token && !closing() {
+        if !pending(token)
+            && (start.elapsed() >= OFFER_TIMEOUT
+                || switching_windows()
+                || unsafe { GetForegroundWindow() as usize != h }
+                || !id.current())
+        {
+            break;
         }
-    });
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    render(window, token, 0, elevated, "clear");
     true
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Gesture::*;
     use super::*;
-    fn pad(held: bool) -> Option<XINPUT_GAMEPAD> {
-        Some(XINPUT_GAMEPAD {
-            wButtons: if held { GUIDE } else { 0 },
-            ..Default::default()
-        })
-    }
 
     #[test]
-    fn rendering_is_tied_to_the_opening_game_and_guide_slot() {
-        let t = Instant::now();
-        let mut prompt = Prompt {
-            token: 12,
-            slot: 1,
-            target: "game".into(),
-            gesture: Rendering,
-        };
-        let both = |first, second| [pad(first), pad(second), None, None];
-        prompt.visible(11, "game");
-        prompt.visible(12, "other");
-        prompt.sample(t, &both(false, false));
-        assert_eq!(prompt.gesture, Rendering);
-        prompt.visible(12, "game");
-        prompt.sample(t, &both(false, false));
-        prompt.sample(t, &both(false, true));
-        prompt.visible(12, "game");
-        assert_eq!(prompt.gesture, Holding(t));
-        assert!(prompt.sample(t + HOLD, &both(true, true)));
-        assert_eq!(prompt.gesture, Cancelled);
-        assert!(prompt.sample(t + HOLD, &both(false, false)));
-        assert_eq!(prompt.gesture, Cancelled);
-    }
-
-    #[test]
-    fn only_a_fresh_guide_hold_and_release_after_render_can_confirm() {
-        let t = Instant::now();
-        assert_eq!(Rendering.sample(t, pad(true)), Rendering);
-        assert_eq!(Neutral.sample(t, pad(true)), Neutral);
-        let ready = Neutral.sample(t, pad(false));
-        assert_eq!(ready, Ready);
-        let start = ready.sample(t, pad(true));
-        assert_eq!(
-            start.sample(t + Duration::from_millis(999), pad(true)),
-            Holding(t)
-        );
-        let release = start.sample(t + HOLD, pad(true));
-        assert_eq!(release, Release(t));
-        assert_eq!(release.sample(t + HOLD, pad(false)), Confirmed);
-        assert_eq!(start.sample(t + HOLD, pad(false)), Cancelled);
-        assert_eq!(
-            start.sample(t + Duration::from_millis(100), pad(false)),
-            Cancelled
-        );
-        assert_eq!(release.sample(t + LIMIT + HOLD, pad(false)), Cancelled);
-    }
-
-    #[test]
-    fn loss_and_competing_buttons_cancel_consent() {
-        let t = Instant::now();
-        let button = Some(XINPUT_GAMEPAD {
-            wButtons: GUIDE | XINPUT_GAMEPAD_A,
-            ..Default::default()
-        });
-        assert_eq!(Ready.sample(t, button), Cancelled);
-        for stage in [Holding(t), Release(t)] {
-            assert_eq!(stage.sample(t + HOLD, None), Cancelled);
-            assert_eq!(stage.sample(t + HOLD, button), Cancelled);
+    fn confirm_at_threshold_requires_a_painted_continuous_hold() {
+        for painted in [true, false] {
+            let t = Instant::now();
+            let mut g = Gesture::new(t);
+            for ms in (0..=1200).step_by(10) {
+                let expected = if ms == 220 { Step::Show } else { Step::Wait };
+                assert_eq!(g.sample(t + Duration::from_millis(ms), painted), expected);
+            }
             assert_eq!(
-                stage.sample(t + HOLD, None).sample(t + HOLD, pad(false)),
-                Cancelled
+                g.sample(t + TAP + HOLD, painted),
+                if painted { Step::Confirm } else { Step::Cancel }
             );
         }
+        let t = Instant::now();
+        assert_eq!(Gesture::new(t).sample(t + HOLD, true), Step::Cancel);
+    }
+    #[test]
+    fn short_taps_toggle_but_releasing_during_progress_only_cancels() {
+        let t = Instant::now();
+        let mut clock = Gesture::new(t);
+        assert!(!clock.consumes_release(t + Duration::from_millis(150)));
+        assert!(clock.consumes_release(t + TAP));
         assert_eq!(
-            Ready.sample(
-                t,
-                Some(XINPUT_GAMEPAD {
-                    wButtons: XINPUT_GAMEPAD_A,
-                    ..Default::default()
-                })
-            ),
-            Ready
+            clock.sample(t + Duration::from_millis(180), false),
+            Step::Wait
         );
+        assert_eq!(clock.sample(t + TAP, false), Step::Show);
+        assert!(clock.consumes_release(t + Duration::from_millis(350)));
+    }
+
+    #[test]
+    fn require_same_slot_without_competing_input() {
+        let mut pads = [None; 4];
+        let pad = |buttons| {
+            Some(XINPUT_GAMEPAD {
+                wButtons: buttons,
+                ..Default::default()
+            })
+        };
+        pads[1] = pad(GUIDE);
+        assert!(only_guide(&pads, 1));
+        assert!(!only_guide(&pads, 0));
+        for other in [GUIDE, XINPUT_GAMEPAD_A] {
+            pads[2] = pad(other);
+            assert!(!only_guide(&pads, 1));
+        }
+        pads[2] = None;
+        for state in [None, pad(0), pad(GUIDE | XINPUT_GAMEPAD_A)] {
+            pads[1] = state;
+            assert!(!only_guide(&pads, 1));
+        }
     }
 }

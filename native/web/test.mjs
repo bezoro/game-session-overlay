@@ -1415,7 +1415,12 @@ try {
         const api = window.__TAURI_INTERNALS__;
         const invoke = api.invoke;
         window.visiblePrompts = [];
+        window.paintedHolds = [];
         api.invoke = (cmd, args) => {
+            if (cmd === "guide_hold_visible") {
+                window.paintedHolds.push(args);
+                return Promise.resolve();
+            }
             if (cmd === "guide_prompt_visible") {
                 window.visiblePrompts.push(args);
                 return Promise.resolve();
@@ -1437,18 +1442,28 @@ try {
     await steam.evaluate(() => {
         for(const key of ["ArrowDown", "Enter", "", "x", "", "Escape", ""]) window.nativeKey(key);
         window.nativeFocusConfirmed(window.opening-1);
-        window.nativeGuidePrompt(window.opening,"game","holding");
-        window.nativeGuidePrompt(window.opening,"other","cancelled");
+        window.nativeAccessHold(window.opening, 1, false, "holding");
     });
-    await instruction.getByText("Keep holding Guide…").waitFor();
-    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","release"));
-    await instruction.getByText("Release Guide to restart").waitFor();
+    const holdBanner = steam.locator(".accessHold");
+    await steam.getByText("Hold Guide to run as administrator").waitFor();
+    await steam.waitForFunction(() => window.paintedHolds.length === 1);
+    assert.deepEqual(await steam.evaluate(() => window.paintedHolds.at(-1)), {token: activeOpening, press: 1});
+    await steam.evaluate(() => window.nativeAccessHold(window.opening-1,1,false,"clear"));
+    assert.ok(await holdBanner.isVisible());
+    await steam.evaluate(() => window.nativeAccessHold(window.opening,1,false,"clear"));
+    assert.equal(await holdBanner.isVisible(),false);
+    await steam.evaluate(() => window.nativeAccessHold(window.opening,2,true,"holding"));
+    await steam.getByText("Hold Guide to return to standard mode").waitFor();
+    await steam.waitForFunction(() => window.paintedHolds.length === 2);
+    assert.deepEqual(await steam.evaluate(() => window.paintedHolds.at(-1)), {token: activeOpening, press: 2});
+    await steam.evaluate(() => window.nativeAccessHold(window.opening,1,false,"cancelled"));
+    assert.ok((await holdBanner.innerText()).includes("standard mode"));
     await steam.keyboard.press("Enter");
     assert.equal(await steam.evaluate(()=>window.restartArgs), undefined);
-    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","starting"));
-    await instruction.getByText("Check the Windows permission prompt").waitFor();
-    await steam.evaluate(() => window.nativeGuidePrompt(window.opening,"game","cancelled"));
-    await instruction.getByText("Restart cancelled").waitFor();
+    await steam.evaluate(() => window.nativeAccessHold(window.opening,2,true,"starting"));
+    await steam.getByText("Returning to standard mode…").waitFor();
+    await steam.evaluate(() => window.nativeAccessHold(window.opening,2,true,"cancelled"));
+    await steam.getByText("Restart cancelled").waitFor();
     await steam.evaluate(async () => {
         window.nativeHidden();
         await window.nativeGuidePrompt(window.opening,"game","offer");
