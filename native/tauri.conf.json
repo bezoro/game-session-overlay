@@ -1,0 +1,34 @@
+{
+  "productName": "Game Session Overlay",
+  "identifier": "com.bezoro.gamesessionoverlay.native",
+  "version": "0.0.0",
+  "build": {
+    "frontendDist": "web/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Game Session Overlay",
+        "width": 520,
+        "height": 800,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "visible": false,
+        "focus": false,
+        "backgroundColor": "#00000000"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

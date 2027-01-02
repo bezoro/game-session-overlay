@@ -1,5 +1,7 @@
 # Versions and updates
 
+For the Rust/Tauri preview, see [Native Windows packages](../native/PACKAGING.md). This page documents the current WPF distribution.
+
 Installation and executable replacement use [Velopack 1.2.161](https://github.com/velopack/velopack/releases/tag/1.2.161). The WPF app owns navigation, progress and the history presented in the overlay. The .NET `Velopack` package and official `vpk` tool are pinned to the same version.
 
 ## Install and update
