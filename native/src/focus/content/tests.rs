@@ -1,7 +1,7 @@
 //! Exercise a real input-queue split with two private WebView2 controls.
 //! The test never switches desktops, requests UAC or owns the Guide shortcut.
 use super::*;
-use std::sync::mpsc;
+use std::{fs, path::Path, sync::mpsc};
 use tauri::WebviewWindowBuilder;
 use windows_sys::Win32::System::StationsAndDesktops::*;
 
@@ -31,8 +31,21 @@ fn activate(w: &WebviewWindow) {
     rx.recv_timeout(Duration::from_secs(3)).unwrap();
 }
 
+// Both views must share one browser, but WebView2 can keep it alive briefly
+// after the host exits. Never let another test desktop inherit that browser.
+fn open_view(app: &tauri::AppHandle, label: &str, profile: &Path) -> tauri::Result<()> {
+    let mut config = app.config().app.windows[0].clone();
+    config.label = label.into();
+    WebviewWindowBuilder::from_config(app, &config)?
+        .data_directory(profile.to_owned())
+        .incognito(true)
+        .build()?;
+    Ok(())
+}
+
 fn exercise(
     app: tauri::AppHandle,
+    profile: &Path,
     ready: mpsc::Receiver<WebviewWindow>,
     frame: mpsc::Receiver<()>,
 ) {
@@ -45,18 +58,15 @@ fn exercise(
     let (tx, rx) = mpsc::channel();
     old.with_webview(move |view| unsafe {
         let browser = BrowserWindow::find(&view.controller(), h as HWND).unwrap();
-        tx.send(AttachThreadInput(GetCurrentThreadId(), browser.thread, 0))
-            .unwrap();
+        assert_ne!(
+            AttachThreadInput(GetCurrentThreadId(), browser.thread, 0),
+            0
+        );
+        tx.send(browser.process).unwrap();
     })
     .unwrap();
-    assert_ne!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), 0);
-    let mut config = app.config().app.windows[0].clone();
-    config.label = "replacement".into();
-    WebviewWindowBuilder::from_config(&app, &config)
-        .unwrap()
-        .incognito(true)
-        .build()
-        .unwrap();
+    let original_browser = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    open_view(&app, "replacement", profile).unwrap();
     old.destroy().unwrap();
     let panel = ready.recv_timeout(Duration::from_secs(7)).unwrap();
     activate(&panel);
@@ -80,10 +90,11 @@ fn exercise(
                 let child = BrowserWindow::find(&view.controller(), h).unwrap();
                 let linked = queue(child.hwnd)
                     .is_some_and(|q| q.hwndActive == h && q.hwndFocus == GetFocus());
-                tx.send(linked).unwrap();
+                tx.send((child.process, linked)).unwrap();
             })
             .unwrap();
-        let linked = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (browser, linked) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(browser, original_browser);
         let dom = document_has_focus(&panel);
         assert_eq!(linked, repair && current);
         assert_eq!(dom, linked);
@@ -107,16 +118,21 @@ fn exercise(
     panel.run_on_main_thread(disconnect).unwrap();
 }
 
-fn run() {
+fn run(root: &Path) {
     let mut context = tauri::generate_context!();
     assert!(env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none());
     context.config_mut().identifier = "com.bezoro.gamesessionoverlay.focus-test".into();
-    let config = &mut context.config_mut().app.windows[0];
-    config.incognito = true;
+    context.config_mut().app.windows[0].create = false;
+    let profile = root.join("web");
+    let initial = profile.clone();
     let (tx, rx) = mpsc::channel();
     let (painted, frame) = mpsc::channel();
     let app = tauri::Builder::default()
         .any_thread()
+        .setup(move |app| {
+            open_view(app.handle(), "main", &initial)?;
+            Ok(())
+        })
         .invoke_handler(move |request| {
             match request.message.command() {
                 "document_focus" => {
@@ -155,7 +171,7 @@ fn run() {
     let handle = app.handle().clone();
     let worker = std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            exercise(handle.clone(), rx, frame)
+            exercise(handle.clone(), &profile, rx, frame)
         }));
         handle.exit(0);
         result.is_ok()
@@ -192,7 +208,15 @@ fn restore_document_after_handoff() {
         }
         let desktop_name = String::from_utf16_lossy(&desktop_name);
         assert_eq!(desktop_name.trim_end_matches('\0'), expected);
-        run();
+        let root = env::temp_dir().join(expected);
+        // The child has no console. Report the first failure to the parent.
+        let report = root.join("failure.txt");
+        std::panic::set_hook(Box::new(move |info| {
+            if let Ok(mut f) = fs::File::create_new(&report) {
+                let _ = writeln!(f, "{info}");
+            }
+        }));
+        run(&root);
         return;
     }
     // WebView2 needs the entire test process on this desktop. Moving just
@@ -218,7 +242,9 @@ fn restore_document_after_handoff() {
         ..Default::default()
     };
     let mut child = PROCESS_INFORMATION::default();
-    unsafe {
+    let root = env::temp_dir().join(&desktop_name);
+    fs::create_dir(&root).unwrap();
+    let code = unsafe {
         let desktop = CreateDesktopW(
             name.as_ptr(),
             null_mut(),
@@ -255,6 +281,17 @@ fn restore_document_after_handoff() {
         assert_eq!(status, WAIT_OBJECT_0);
         let mut code = 1;
         assert_ne!(GetExitCodeProcess(process.as_raw_handle(), &mut code), 0);
-        assert_eq!(code, 0, "isolated WebView2 focus test failed");
+        code
+    };
+    let failure = fs::read_to_string(root.join("failure.txt")).unwrap_or_default();
+    // Only the test created this random directory. Release can trail process exit.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while let Err(error) = fs::remove_dir_all(&root) {
+        assert!(
+            Instant::now() < deadline,
+            "WebView2 cleanup failed: {error}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
+    assert_eq!(code, 0, "isolated WebView2 focus test failed: {failure}");
 }
